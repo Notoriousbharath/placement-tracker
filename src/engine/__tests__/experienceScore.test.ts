@@ -73,6 +73,18 @@ describe('unknown tech detector', () => {
     );
     expect(r.otherTech).toEqual([]);
   });
+  it('drops the reported false positives: FinTech, Southeast, POS, Braintrust', () => {
+    const r = analyze(
+      'We are a leading FinTech in Southeast Asia, partnering with Braintrust. You will build POS integrations with Java and Keycloak.',
+    );
+    expect(r.otherTech).toEqual(['Keycloak']);
+  });
+  it('structural rules (not just stopwords): domain "…Tech", multi-word proper nouns, acronyms without tech context', () => {
+    expect(analyze('A SpaceTech startup. Java required.').otherTech).toEqual([]);
+    expect(analyze('We are expanding to Contoso Region with Java.').otherTech).toEqual([]);
+    expect(analyze('We follow QRS guidelines for every release. Java required.').otherTech).toEqual([]);
+    expect(analyze('Experience with QRS and Java.').otherTech).toEqual(['QRS']);
+  });
   it('finds acronyms, versioned and camel-case tools', () => {
     const r = analyze('Experience with SOAP, LDAP, Log4j and SonarQube alongside Java.');
     expect(r.otherTech).toEqual(expect.arrayContaining(['SOAP', 'LDAP', 'Log4j']));

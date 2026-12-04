@@ -118,6 +118,24 @@ describe('Any-one-of groups', () => {
     expect(req(r, 'group:ci')?.status).toBe('have');
     expect(req(r, 'group:build-tool')?.status).toBe('have');
   });
+  it('"databases such as MongoDB, Cassandra, and Redis" is one NoSQL any-one-of group', () => {
+    const r = analyze('Experience with databases such as MongoDB, Cassandra, and Redis.', profileWith(['redis']));
+    expect(req(r, 'group:nosql')).toMatchObject({
+      status: 'have',
+      satisfiedBy: 'Redis',
+      importance: 'required',
+      members: ['mongodb', 'cassandra', 'redis'],
+    });
+    expect(req(r, 'mongodb')).toBeUndefined();
+    expect(req(r, 'cassandra')).toBeUndefined();
+    expect(req(r, 'redis')).toBeUndefined();
+    expect(r.missingRequired).toHaveLength(0);
+  });
+  it('"NoSQL databases such as MongoDB, Cassandra, and Redis" keeps only the listed members', () => {
+    const r = analyze('NoSQL databases such as MongoDB, Cassandra, and Redis.', profileWith([]));
+    expect(req(r, 'group:nosql')?.members).toEqual(['mongodb', 'cassandra', 'redis']);
+    expect(req(r, 'group:nosql')?.status).toBe('missing');
+  });
   it('partial group credit via a related skill', () => {
     const r = analyze('Experience with MySQL or Oracle.', profileWith(['postgresql']));
     expect(req(r, 'group:sql-db')).toMatchObject({ status: 'partial', via: 'PostgreSQL' });

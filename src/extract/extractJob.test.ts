@@ -1,72 +1,192 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from 'vitest';
-import { SELECTORS } from '../config/selectors';
+import { SELECTORS, type SelectorConfig } from '../config/selectors';
 import { analyzeJob } from '../engine';
 import { DEFAULT_PROFILE } from '../storage/defaults';
-import { extractJob } from './extractJob';
+import {
+  JD_REST,
+  JD_TEXT,
+  LINKEDIN_SEARCH_PANEL,
+  LINKEDIN_UNKNOWN_CLASSES,
+  LINKEDIN_VIEW_TRUNCATED,
+  NAUKRI_PAGE,
+} from './__fixtures__/pages';
+import { extractJob, type ExtractedJob } from './extractJob';
+import { pickBest } from './pickBest';
 
-function page(url: string, html: string) {
+// Same config as production, with a short retry window so tests stay fast.
+const CFG: SelectorConfig = { ...SELECTORS, retryMs: 600, retryIntervalMs: 20 };
+
+function page(url: string, html: string, title = '') {
   (window as unknown as { happyDOM: { setURL(u: string): void } }).happyDOM.setURL(url);
+  document.title = title;
   document.body.innerHTML = html;
+}
+
+function select(el: Element) {
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
 }
 
 afterEach(() => {
   window.getSelection()?.removeAllRanges();
   document.head.innerHTML = '';
+  document.body.innerHTML = '';
 });
 
 const LONG_JD = 'We need a Java developer with Spring Boot and PostgreSQL. '.repeat(5);
 
-describe('extractJob', () => {
-  it('reads LinkedIn job pages', () => {
+describe('LinkedIn — automatic reading', () => {
+  it('search page with the job open in the right panel (currentJobId)', async () => {
     page(
-      'https://www.linkedin.com/jobs/view/3912345678/',
-      `<div class="job-details-jobs-unified-top-card__job-title"><h1>Java Developer</h1></div>
-       <div class="job-details-jobs-unified-top-card__company-name"><a>Acme Corp</a></div>
-       <div id="job-details"><p>${LONG_JD}</p></div>`,
+      'https://www.linkedin.com/jobs/search/?currentJobId=4012345678&keywords=ui%20developer',
+      LINKEDIN_SEARCH_PANEL,
+      '(3) UI Developer | Larsen & Toubro | LinkedIn',
     );
-    const r = extractJob(SELECTORS);
-    expect(r).toMatchObject({ site: 'linkedin', title: 'Java Developer', company: 'Acme Corp', usedSelection: false });
-    expect(r.description).toContain('Spring Boot');
+    const r = await extractJob(CFG);
+    expect(r).toMatchObject({ site: 'linkedin', title: 'UI Developer', company: 'Larsen & Toubro', usedSelection: false });
+    expect(r.description).toContain('Build reusable components with React');
+    expect(r.description).not.toContain('Data Engineer'); // left-hand list ignored
   });
 
-  it('falls back to older LinkedIn selectors', () => {
+  it('unknown class names (the reported bug): title/company from the tab title, JD from "About the job"', async () => {
     page(
-      'https://in.linkedin.com/jobs/view/java-dev-3912345678',
-      `<h1 class="top-card-layout__title">Backend Engineer</h1>
-       <a class="topcard__org-name-link">Globex</a>
-       <div class="show-more-less-html__markup">${LONG_JD}</div>`,
+      'https://www.linkedin.com/jobs/search/?currentJobId=4012345678',
+      LINKEDIN_UNKNOWN_CLASSES,
+      'UI Developer | Larsen & Toubro | LinkedIn',
     );
-    expect(extractJob(SELECTORS)).toMatchObject({ title: 'Backend Engineer', company: 'Globex' });
+    const r = await extractJob(CFG);
+    expect(r.title).toBe('UI Developer');
+    expect(r.company).toBe('Larsen & Toubro');
+    expect(r.description).toContain('3-5 years of experience');
+    expect(r.description).not.toContain('Indian multinational'); // "About the company" not included
+    expect(r.description.length).toBeGreaterThanOrEqual(CFG.minDescriptionLength);
+
+    const a = analyzeJob({ text: r.description, title: r.title, company: r.company }, DEFAULT_PROFILE);
+    expect(a.requirements.map((x) => x.key)).toEqual(expect.arrayContaining(['react', 'typescript', 'redux']));
+    expect(a.experience.min).toBe(3);
   });
 
-  it('reads Naukri pages and appends the Key Skills chips', () => {
-    page(
-      'https://www.naukri.com/job-listings-java-developer-123',
-      `<h1 class="styles_jd-header-title__rZwM1">Java Developer</h1>
-       <div class="styles_jd-header-comp-name__MvqAI"><a>Infosys</a><span>3.6 Reviews</span></div>
-       <section class="styles_job-desc-container__txpYf"><div class="styles_JDC__dang-inner-html__h0K4t">${LONG_JD}</div></section>
-       <div class="styles_key-skill__GIPn_"><div>Key skills</div><a><span>Kafka</span></a><a><span>Docker</span></a></div>`,
-    );
-    const r = extractJob(SELECTORS);
-    expect(r).toMatchObject({ site: 'naukri', title: 'Java Developer', company: 'Infosys' });
-    expect(r.description).toMatch(/Key Skills\nKafka, Docker$/);
-    const a = analyzeJob({ text: r.description, title: r.title }, DEFAULT_PROFILE);
-    expect(a.requirements.map((x) => x.key)).toEqual(expect.arrayContaining(['kafka', 'docker', 'spring-boot']));
+  it('company from a /company/ link near the JD when the tab title has none', async () => {
+    page('https://www.linkedin.com/jobs/view/4012345678/', LINKEDIN_UNKNOWN_CLASSES, 'LinkedIn');
+    const r = await extractJob(CFG);
+    expect(r.company).toBe('Larsen & Toubro');
+    expect(r.description).toContain('React');
   });
 
-  it('uses selected text (> 150 chars) on any site', () => {
-    page('https://careers.example.com/jobs/1', `<h1>Platform Engineer</h1><p id="jd">${LONG_JD}</p><p>Footer</p>`);
-    const range = document.createRange();
-    range.selectNodeContents(document.getElementById('jd')!);
-    window.getSelection()!.addRange(range);
-    const r = extractJob(SELECTORS);
+  it('/jobs/view/ page: clicks "See more", cleans " | LinkedIn" from the title', async () => {
+    page('https://www.linkedin.com/jobs/view/4012345678/', LINKEDIN_VIEW_TRUNCATED, 'Senior UI Developer | TCS | LinkedIn');
+    let clicks = 0;
+    document.querySelector('.jobs-description__footer-button')!.addEventListener('click', () => {
+      clicks++;
+      document.getElementById('jd-body')!.innerHTML += '<br>' + JD_REST.replace(/\n/g, '<br>');
+    });
+    const r = await extractJob(CFG);
+    expect(clicks).toBe(1);
+    expect(r.title).toBe('Senior UI Developer');
+    expect(r.company).toBe('Tata Consultancy Services');
+    expect(r.description).toContain('Next.js and Jest'); // text revealed by "See more"
+  });
+
+  it('does not click unrelated "Show more" buttons outside the description', async () => {
+    page('https://www.linkedin.com/jobs/search/?currentJobId=1', LINKEDIN_SEARCH_PANEL, 'UI Developer | L&T | LinkedIn');
+    let clicked = false;
+    document.querySelector('.scaffold-layout__list button')!.addEventListener('click', () => (clicked = true));
+    await extractJob(CFG);
+    expect(clicked).toBe(false);
+  });
+
+  it('retries while the right panel is still rendering', async () => {
+    page('https://www.linkedin.com/jobs/search/?currentJobId=4012345678', '<div id="root"></div>', 'UI Developer | Larsen & Toubro | LinkedIn');
+    setTimeout(() => (document.getElementById('root')!.innerHTML = LINKEDIN_SEARCH_PANEL), 150);
+    const r = await extractJob(CFG);
+    expect(r.description).toContain('Build reusable components');
+  });
+
+  it('gives up after retryMs when there is no job on the page', async () => {
+    page('https://www.linkedin.com/feed/', '<main><p>Feed</p></main>', 'Feed | LinkedIn');
+    const t0 = Date.now();
+    const r = await extractJob(CFG);
+    expect(Date.now() - t0).toBeLessThan(CFG.retryMs + 400);
+    expect(r.description.length).toBeLessThan(CFG.minDescriptionLength);
+  });
+});
+
+describe('Text selection (unchanged behaviour)', () => {
+  it('selection (> 150 chars) wins over automatic reading and nothing is clicked', async () => {
+    page('https://www.linkedin.com/jobs/view/4012345678/', LINKEDIN_VIEW_TRUNCATED, 'Senior UI Developer | TCS | LinkedIn');
+    let clicks = 0;
+    document.querySelector('.jobs-description__footer-button')!.addEventListener('click', () => clicks++);
+    const p = document.createElement('p');
+    p.textContent = LONG_JD;
+    document.body.appendChild(p);
+    select(p);
+
+    const r = await extractJob(CFG);
     expect(r.usedSelection).toBe(true);
     expect(r.description).toBe(LONG_JD.trim());
-    expect(r.title).toBe('Platform Engineer');
+    expect(r.description).not.toContain('UI Developer to build');
+    expect(r.title).toBe('Senior UI Developer'); // title/company still read from the page
+    expect(r.company).toBe('Tata Consultancy Services');
+    expect(clicks).toBe(0);
+    expect(window.getSelection()!.toString().trim()).toBe(LONG_JD.trim()); // selection left intact
   });
 
-  it('reads schema.org JobPosting JSON-LD on generic sites', () => {
+  it('selection works on any site', async () => {
+    page('https://careers.example.com/jobs/1', `<h1>Platform Engineer</h1><p id="jd">${LONG_JD}</p><p>Footer</p>`);
+    select(document.getElementById('jd')!);
+    const r = await extractJob(CFG);
+    expect(r).toMatchObject({ usedSelection: true, description: LONG_JD.trim(), title: 'Platform Engineer' });
+  });
+
+  it('a short selection (≤ 150 chars) is ignored and the page is auto-read', async () => {
+    page('https://www.linkedin.com/jobs/search/?currentJobId=1', LINKEDIN_SEARCH_PANEL, 'UI Developer | Larsen & Toubro | LinkedIn');
+    select(document.querySelector('h2')!);
+    const r = await extractJob(CFG);
+    expect(r.usedSelection).toBe(false);
+    expect(r.description).toContain('Build reusable components');
+  });
+});
+
+describe('Naukri', () => {
+  it('reads title, company (without rating) and JD, and appends Key Skills', async () => {
+    page('https://www.naukri.com/job-listings-java-developer-infosys-123', NAUKRI_PAGE, 'Java Developer - Infosys - 3 to 6 years - Naukri.com');
+    const r = await extractJob(CFG);
+    expect(r).toMatchObject({ site: 'naukri', title: 'Java Developer', company: 'Infosys' });
+    expect(r.description).toMatch(/Key Skills\nKafka, Docker, Spring Boot$/);
+    const a = analyzeJob({ text: r.description, title: r.title }, DEFAULT_PROFILE);
+    expect(a.requirements.map((x) => x.key)).toEqual(expect.arrayContaining(['kafka', 'docker', 'spring-boot', 'microservices']));
+  });
+
+  it('reads the experience range from the job header (not in the JD) and the engine uses it', async () => {
+    page('https://www.naukri.com/job-listings-java-developer-infosys-123', NAUKRI_PAGE, 'Java Developer - Naukri.com');
+    const r = await extractJob(CFG);
+    expect(r.description).toContain('Experience: 0 - 3 years');
+    expect(r.description).not.toContain('Not Disclosed');
+    const a = analyzeJob({ text: r.description, title: r.title }, DEFAULT_PROFILE);
+    expect(a.experience).toMatchObject({ min: 0, max: 3 });
+    expect(a.experienceFit).toBe(1);
+  });
+
+  it('header experience without the word "years" still parses ("2-5")', async () => {
+    page('https://www.naukri.com/job-listings-x-1', NAUKRI_PAGE.replace('0 - 3 years', '2-5'), 'Java Developer - Naukri.com');
+    const r = await extractJob(CFG);
+    expect(r.description).toContain('Experience: 2-5 years');
+    expect(analyzeJob({ text: r.description }, DEFAULT_PROFILE).experience.min).toBe(2);
+  });
+
+  it('a selection on Naukri is still used as-is (no header text appended)', async () => {
+    page('https://www.naukri.com/job-listings-x-1', NAUKRI_PAGE + `<p id="sel">${LONG_JD}</p>`, 'Java Developer - Naukri.com');
+    select(document.getElementById('sel')!);
+    const r = await extractJob(CFG);
+    expect(r).toMatchObject({ usedSelection: true, description: LONG_JD.trim(), company: 'Infosys' });
+  });
+});
+
+describe('Generic sites', () => {
+  it('reads schema.org JobPosting JSON-LD', async () => {
     page('https://jobs.example.org/42', '<h1>Careers</h1>');
     const s = document.createElement('script');
     s.type = 'application/ld+json';
@@ -77,13 +197,41 @@ describe('extractJob', () => {
       description: `<p>About us</p><ul><li>React and TypeScript</li><li>Jest</li></ul><p>${LONG_JD}</p>`,
     });
     document.head.appendChild(s);
-    const r = extractJob(SELECTORS);
-    expect(r.company).toBe('Initech');
+    const r = await extractJob(CFG);
+    expect(r).toMatchObject({ title: 'React Developer', company: 'Initech' });
     expect(r.description).toContain('- React and TypeScript');
   });
+});
 
-  it('returns an empty description when nothing is found', () => {
-    page('https://news.example.com/', '<h1>Headline</h1><p>Short text.</p>');
-    expect(extractJob(SELECTORS).description.length).toBeLessThan(SELECTORS.minDescriptionLength);
+describe('pickBest (multiple frames)', () => {
+  const job = (over: Partial<ExtractedJob>): ExtractedJob => ({
+    url: 'https://www.linkedin.com/jobs/view/1/',
+    site: 'linkedin',
+    title: '',
+    company: '',
+    description: '',
+    usedSelection: false,
+    ...over,
+  });
+
+  it('prefers the frame with the longest description, filling title/company from the top frame', () => {
+    const r = pickBest([
+      { main: true, job: job({ title: 'UI Developer', company: 'L&T', description: 'short' }) },
+      { main: false, job: job({ url: 'about:blank', description: JD_TEXT }) },
+    ]);
+    expect(r).toMatchObject({ title: 'UI Developer', company: 'L&T', description: JD_TEXT, url: 'https://www.linkedin.com/jobs/view/1/' });
+  });
+
+  it('a selection in any frame wins', () => {
+    const r = pickBest([
+      { main: true, job: job({ description: JD_TEXT }) },
+      { main: false, job: job({ description: 'selected text', usedSelection: true }) },
+    ]);
+    expect(r?.usedSelection).toBe(true);
+    expect(r?.description).toBe('selected text');
+  });
+
+  it('ignores frames that returned nothing', () => {
+    expect(pickBest([{ main: false, job: null }])).toBeUndefined();
   });
 });

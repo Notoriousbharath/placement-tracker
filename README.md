@@ -68,7 +68,13 @@ Skill detection (`src/engine/`):
 
 ## Customising
 
-- **Site selectors:** all DOM selectors are in [`src/config/selectors.ts`](src/config/selectors.ts). If LinkedIn or Naukri change their markup, update the lists there (first match wins). Generic sites also use schema.org `JobPosting` JSON-LD when it's present.
+- **Site selectors:** all DOM selectors are in [`src/config/selectors.ts`](src/config/selectors.ts). If LinkedIn or Naukri change their markup, update the lists there (first match wins). When no selector matches, the extractor falls back to methods that don't depend on class names:
+  - the section under an "About the job" / "Job description" heading
+  - `Title | Company | LinkedIn` from the tab title
+  - a company link near the description
+  - schema.org `JobPosting` data on other sites
+
+  It clicks "See more" and retries for up to 3 s (`retryMs`) while the page renders. A text selection over 150 characters always takes priority, and nothing is clicked in that case.
 - **Skills:** add or edit entries in [`src/engine/skills.ts`](src/engine/skills.ts) (id, name, category, alias regexes, related skills, learning tip). For one-off tools, use **Custom skills** in the profile page instead; no code needed.
 - **Groups and phrases:** see [`src/engine/groups.ts`](src/engine/groups.ts) and [`src/engine/phrases.ts`](src/engine/phrases.ts).
 - After changing matching logic, bump `ENGINE_VERSION` in [`src/engine/index.ts`](src/engine/index.ts). Saved jobs are then re-scored automatically the next time the popup or tracker opens.

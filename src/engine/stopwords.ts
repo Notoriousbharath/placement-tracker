@@ -38,6 +38,9 @@ india indian bangalore bengaluru hyderabad pune chennai mumbai delhi ncr noida g
 hr it ctc lpa inr usd be btech b.tech mtech m.tech mca bca bsc msc me mba bs ms phd cs cse ece ceo cto cfo coo vp svp evp wfh wfo kpi kpis okr okrs sla slas roi faq na eod pf esop esops ist pst est utc gmt am pm mnc mncs saas paas iaas b2b b2c d2c api apis sde sde1 sde2 sde3 swe sse ii iii iv jd asap note eeo eoe lgbtq lgbtqia cv dei poc mvp qa ai ide os pc id url urls ok tbd fyi q1 q2 q3 q4 fy hq ui/ux ux/ui gpa cgpa nda r&d p&l m&a
 inc ltd llc llp pvt limited private corp corporation co group technologies solutions systems services labs global consulting consultancy infotech software tech
 backend back-end fullstack full-stack uis apps app server servers client database databases microservice frontends backends cloud web mobile tooling infra prod devs
+fintech edtech healthtech insurtech proptech regtech adtech martech agritech legaltech cleantech foodtech deeptech climatetech wealthtech
+southeast northeast southwest northwest asia africa pacific latam mena gcc emirates gulf
+pos braintrust
 linkedin naukri glassdoor indeed instahire wellfound angellist
 `;
 

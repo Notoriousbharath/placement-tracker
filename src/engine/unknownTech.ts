@@ -14,7 +14,13 @@ const URLS_EMAILS = /\b(?:https?:\/\/|www\.)\S+|\S+@\S+\.\S+|\b[\w-]+\.(?:com|in
 const NOT_TECH_DIGIT = /^\d+(?:st|nd|rd|th|k|yrs?|years?|lpa|x|am|pm|d|h|m|hrs?|days?|months?|weeks?)$/i;
 const NOT_TECH_DOTTED = /^(?:e\.g|i\.e|u\.s|u\.k|b\.e|b\.tech|m\.tech|b\.sc|m\.sc|ph\.d|v\d+(?:\.\d+)*|\d+(?:\.\d+)+)$/i;
 
-const CUE_WORDS = new Set(['with', 'using', 'via', 'including', 'like', 'to', 'and', 'or', 'of', 'in', 'on']);
+/** Words right before a capitalised term that suggest a tool ("experience with Keycloak"). */
+const STRONG_CUES = new Set(['with', 'using', 'via', 'including', 'like', 'to', 'leveraging']);
+/** "and"/"or" only count when the term sits next to something already accepted or known. */
+const LIST_CUES = new Set(['and', 'or']);
+/** Industry labels written in CamelCase: FinTech, EdTech, HealthTech, ClimateTech… */
+const DOMAIN_TECH =
+  /^(?:fin|ed|health|insur|prop|reg|ad|mar|agri|legal|clean|food|bio|deep|climate|gov|hr|travel|retail|auto|space|med|fem|sport|music|pet|wealth|money|realestate)tech$/i;
 const NON_TECH_SENTENCE =
   /\b(?:report(?:ing|s)?\s+to|located|office|offices|based\s+(?:in|out\s+of)|contact|reach\s+out|apply|headquarter(?:s|ed)|clients?\s+(?:like|include)|customers?\s+(?:like|include)|brands?\s+like|companies\s+like|backed\s+by|funded\s+by|investors?|founded\s+by|partnered\s+with|recogni[sz]ed\s+by|featured\s+in)\b/i;
 
@@ -31,19 +37,33 @@ export interface UnknownTechOptions {
 
 const overlaps = (spans: [number, number][], s: number, e: number) => spans.some(([a, b]) => s < b && e > a);
 
-function isTechy(token: string): 'strong' | 'weak' | null {
+/**
+ * strong: unmistakably technical by shape (Socket.IO, Log4j, OAuth2) — accepted anywhere.
+ * shape:  CamelCase or ACRONYM (SonarQube, LDAP) — accepted only in a tech sentence or a list.
+ * weak:   plain Capitalised word (Keycloak) — needs a cue word or list position, see below.
+ */
+function isTechy(token: string): 'strong' | 'shape' | 'weak' | null {
   if (token.length < 2 || token.length > 30) return null;
   const lower = token.toLowerCase();
   if (STOPWORDS.has(lower)) return null;
   if (/^\d+$/.test(token)) return null;
   if (NOT_TECH_DOTTED.test(token)) return null;
+  if (DOMAIN_TECH.test(token)) return null;
 
   if (/[.+#]/.test(token) && /[A-Za-z]{2}/.test(token)) return 'strong'; // Socket.IO, Vue.js
   if (/[A-Za-z]/.test(token) && /\d/.test(token) && !NOT_TECH_DIGIT.test(token)) return 'strong'; // Log4j, OAuth2
-  if (/[a-z][A-Z]/.test(token) || /^[A-Z]{2,}[a-z]{2,}/.test(token)) return 'strong'; // GraphQL, SonarQube, JUnit
-  if (/^[A-Z]{2,6}s?$/.test(token)) return 'strong'; // LDAP, SOAP, XML
+  if (/[a-z][A-Z]/.test(token) || /^[A-Z]{2,}[a-z]{2,}/.test(token)) return 'shape'; // GraphQL, SonarQube, JUnit
+  if (/^[A-Z]{2,6}s?$/.test(token)) return 'shape'; // LDAP, SOAP, XML
   if (/^[A-Z][a-z]{2,}$/.test(token)) return 'weak'; // Keycloak, Liquibase (needs context)
   return null;
+}
+
+/** Part of a multi-word proper noun ("Southeast Asia", "Braintrust Network", "Tata Consultancy")? */
+function inProperNoun(text: string, start: number, end: number): boolean {
+  const next = /^[ ]+([A-Z][a-z]+)/.exec(text.slice(end, end + 30))?.[1];
+  const prev = /([A-Z][a-z]+)[ ]+$/.exec(text.slice(Math.max(0, start - 30), start))?.[1];
+  const capWord = (w?: string) => !!w && !STOPWORDS.has(w.toLowerCase());
+  return capWord(next) || (capWord(prev) && !isSentenceStart(text, start - (prev?.length ?? 0) - 1));
 }
 
 function isSentenceStart(text: string, index: number): boolean {
@@ -99,6 +119,7 @@ export function detectUnknownTech(rawText: string, opts: UnknownTechOptions): st
   }
 
   // 2) Single tokens. Strong ones first (they also mark their sentence as "techy").
+  const shaped: { token: string; start: number; end: number }[] = [];
   const weak: { token: string; start: number; end: number }[] = [];
   for (const m of text.matchAll(TOKEN)) {
     const token = m[0];
@@ -108,30 +129,47 @@ export function detectUnknownTech(rawText: string, opts: UnknownTechOptions): st
     const kind = isTechy(token);
     if (!kind) continue;
     if (exclude.has(token.toLowerCase())) continue;
-    if (kind === 'weak') {
-      weak.push({ token, start, end });
-      continue;
-    }
-    if (fullyKnown(token)) continue;
-    found.push({ term: token, index: start });
+    if (kind === 'weak') weak.push({ token, start, end });
+    else if (kind === 'shape') shaped.push({ token, start, end });
+    else if (!fullyKnown(token)) found.push({ term: token, index: start });
   }
   for (const f of found) {
     const sg = segmentAt(opts.segments, f.index);
     if (sg) techSegments.add(sg);
   }
 
-  // 3) Weak tokens (plain Capitalised words like "Keycloak") need tech context: a known skill in
-  //    the same sentence, a list position, or a cue word right before ("with Keycloak").
+  const nearAccepted = (start: number) =>
+    found.some((f) => f.index < start && start - (f.index + f.term.length) <= 8) ||
+    opts.knownSpans.some(([, b]) => b <= start && start - b <= 8);
+
+  // 3) CamelCase / ACRONYM terms need a tech sentence or a list position ("POS" in a retail
+  //    pitch is dropped; "LDAP, SAML" next to Java is kept).
+  for (const w of shaped) {
+    const sg = segmentAt(opts.segments, w.start);
+    if (!sg || NON_TECH_SENTENCE.test(sg.text)) continue;
+    const ok = techSegments.has(sg) || (inListContext(text, w.start, w.end) && nearAccepted(w.start));
+    if (!ok || fullyKnown(w.token)) continue;
+    found.push({ term: w.token, index: w.start });
+    techSegments.add(sg);
+  }
+  found.sort((a, b) => a.index - b.index);
+
+  // 4) Plain Capitalised words ("Keycloak") need more: never part of a multi-word proper noun
+  //    ("Southeast Asia"), and either a cue word right before ("with Keycloak") or a list
+  //    position next to something already known ("Java, Keycloak").
   for (const w of weak) {
     const sg = segmentAt(opts.segments, w.start);
     if (!sg || NON_TECH_SENTENCE.test(sg.text)) continue;
-    const prevWord = /([A-Za-z']+)\W*$/.exec(text.slice(Math.max(0, w.start - 20), w.start))?.[1]?.toLowerCase();
-    const cue = !!prevWord && CUE_WORDS.has(prevWord);
     const list = inListContext(text, w.start, w.end);
+    if (!list && inProperNoun(text, w.start, w.end)) continue;
+    const prevWord = /([A-Za-z']+)\W*$/.exec(text.slice(Math.max(0, w.start - 20), w.start))?.[1]?.toLowerCase();
     const midSentence = !isSentenceStart(text, w.start);
-    const ok = (techSegments.has(sg) && (midSentence || list)) || (cue && midSentence);
-    if (!ok || fullyKnown(w.token)) continue;
+    const strongCue = !!prevWord && STRONG_CUES.has(prevWord) && midSentence;
+    const listCue =
+      ((!!prevWord && LIST_CUES.has(prevWord)) || list) && (nearAccepted(w.start) || techSegments.has(sg));
+    if (!(strongCue || listCue) || fullyKnown(w.token)) continue;
     found.push({ term: w.token, index: w.start });
+    found.sort((a, b) => a.index - b.index);
   }
 
   found.sort((a, b) => a.index - b.index);

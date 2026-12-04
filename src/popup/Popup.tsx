@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { SELECTORS } from '../config/selectors';
 import { analyzeJob, type CustomSkill, type Profile, type Requirement } from '../engine';
 import { extractJob, type ExtractedJob } from '../extract/extractJob';
+import { pickBest } from '../extract/pickBest';
 import { Chip, ScoreRing, Section, StatusSelect, VerdictBadge, btn } from '../components/ui';
 import { canonicalUrl, newId, upsertJob } from '../storage/jobs';
 import { customId, loadAll, saveJobs, saveProfile, type AppData } from '../storage/storage';
@@ -16,17 +17,23 @@ async function readActiveTab(): Promise<{ job?: ExtractedJob; tabUrl?: string; e
   if (!tab?.id) return { error: 'No active tab.' };
   const tabUrl = tab.url;
   if (tabUrl && !/^https?:/i.test(tabUrl)) return { tabUrl, error: "Chrome doesn't let extensions read this page." };
+  const run = (allFrames: boolean) =>
+    chrome.scripting.executeScript({ target: { tabId: tab.id!, allFrames }, func: extractJob, args: [SELECTORS] });
   try {
-    const [res] = await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      func: extractJob,
-      args: [SELECTORS],
-    });
-    return { job: res?.result as ExtractedJob | undefined, tabUrl };
+    // Read every frame we're allowed to (activeTab = the tab's own origin), in case the job
+    // panel is rendered inside a same-origin frame. Fall back to the main frame only.
+    let results: chrome.scripting.InjectionResult<Awaited<ReturnType<typeof extractJob>>>[];
+    try {
+      results = await run(true);
+    } catch {
+      results = await run(false);
+    }
+    return { job: pickBest(results.map((r) => ({ job: r.result, main: r.frameId === 0 }))), tabUrl };
   } catch (e) {
     return { tabUrl, error: `Couldn't read this page (${(e as Error).message}).` };
   }
 }
+
 
 export default function Popup() {
   const [data, setData] = useState<AppData | null>(null);
