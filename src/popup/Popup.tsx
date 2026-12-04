@@ -1,0 +1,298 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { SELECTORS } from '../config/selectors';
+import { analyzeJob, type CustomSkill, type Profile, type Requirement } from '../engine';
+import { extractJob, type ExtractedJob } from '../extract/extractJob';
+import { Chip, ScoreRing, Section, StatusSelect, VerdictBadge, btn } from '../components/ui';
+import { canonicalUrl, newId, upsertJob } from '../storage/jobs';
+import { customId, loadAll, saveJobs, saveProfile, type AppData } from '../storage/storage';
+import type { JobStatus } from '../storage/types';
+
+type Phase = 'loading' | 'result' | 'paste';
+
+const openTracker = () => chrome.tabs.create({ url: chrome.runtime.getURL('tracker.html') });
+
+async function readActiveTab(): Promise<{ job?: ExtractedJob; tabUrl?: string; error?: string }> {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.id) return { error: 'No active tab.' };
+  const tabUrl = tab.url;
+  if (tabUrl && !/^https?:/i.test(tabUrl)) return { tabUrl, error: "Chrome doesn't let extensions read this page." };
+  try {
+    const [res] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: extractJob,
+      args: [SELECTORS],
+    });
+    return { job: res?.result as ExtractedJob | undefined, tabUrl };
+  } catch (e) {
+    return { tabUrl, error: `Couldn't read this page (${(e as Error).message}).` };
+  }
+}
+
+export default function Popup() {
+  const [data, setData] = useState<AppData | null>(null);
+  const [phase, setPhase] = useState<Phase>('loading');
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const [title, setTitle] = useState('');
+  const [company, setCompany] = useState('');
+  const [text, setText] = useState('');
+  const [url, setUrl] = useState('');
+  const [usedSelection, setUsedSelection] = useState(false);
+  const [pasteDraft, setPasteDraft] = useState('');
+  const pastedId = useRef(`pasted:${newId()}`);
+
+  const [status, setStatus] = useState<JobStatus>('Saved');
+  const [saveMsg, setSaveMsg] = useState<string | null>(null);
+  const [openTech, setOpenTech] = useState<string | null>(null);
+
+  useEffect(() => {
+    (async () => {
+      const [appData, page] = await Promise.all([loadAll(), readActiveTab()]);
+      setData(appData);
+      const tabUrl = page.job?.url ?? page.tabUrl ?? '';
+      setUrl(/^https?:/i.test(tabUrl) ? tabUrl : '');
+      if (page.job) {
+        setTitle(page.job.title);
+        setCompany(page.job.company);
+        setUsedSelection(page.job.usedSelection);
+      }
+      const desc = page.job?.description ?? '';
+      if (desc.length >= SELECTORS.minDescriptionLength) {
+        setText(desc);
+        setPhase('result');
+      } else {
+        setNotice(
+          page.error ??
+            'No job description found on this page. Paste it below — or select the JD text on the page and click the icon again.',
+        );
+        setPhase('paste');
+      }
+    })();
+  }, []);
+
+  const saveUrl = url || pastedId.current;
+  const existing = useMemo(() => {
+    if (!data) return undefined;
+    const key = saveUrl.startsWith('pasted:') ? saveUrl : canonicalUrl(saveUrl);
+    return data.jobs.find((j) => j.url === key);
+  }, [data, saveUrl]);
+
+  useEffect(() => {
+    if (existing) setStatus(existing.status);
+  }, [existing]);
+
+  const analysis = useMemo(
+    () => (data && text ? analyzeJob({ text, title, company }, data.profile, data.customSkills) : null),
+    [data, text, title, company],
+  );
+
+  async function addCustom(term: string, iHaveIt: boolean) {
+    if (!data) return;
+    const id = customId(term);
+    const customSkills: CustomSkill[] = data.customSkills.some((c) => c.id === id)
+      ? data.customSkills
+      : [...data.customSkills, { id, name: term, aliases: [] }];
+    const profile: Profile = iHaveIt && !data.profile.skills.includes(id)
+      ? { ...data.profile, skills: [...data.profile.skills, id] }
+      : data.profile;
+    const jobs = await saveProfile(profile, customSkills);
+    setData({ profile, customSkills, jobs });
+    setOpenTech(null);
+  }
+
+  async function save() {
+    if (!data || !analysis) return;
+    const res = upsertJob(data.jobs, { url: saveUrl, title, company, description: text, status }, analysis);
+    await saveJobs(res.jobs);
+    setData({ ...data, jobs: res.jobs });
+    setSaveMsg(res.updated ? 'Updated in tracker ✓' : 'Saved to tracker ✓');
+    setTimeout(() => setSaveMsg(null), 2500);
+  }
+
+  if (phase === 'loading' || !data) {
+    return <div className="p-6 text-center text-sm text-slate-500">Reading job post…</div>;
+  }
+
+  return (
+    <div className="max-h-[590px] overflow-y-auto px-4 pt-4 text-sm">
+      <header className="mb-3 flex items-center justify-between">
+        <h1 className="text-base font-bold">Placement Tracker</h1>
+        <button className={btn.ghost} onClick={openTracker}>
+          Open tracker →
+        </button>
+      </header>
+
+      {phase === 'paste' && (
+        <div>
+          {notice && <p className="mb-2 rounded-md bg-amber-50 p-2 text-xs text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">{notice}</p>}
+          <div className="mb-2 grid grid-cols-2 gap-2">
+            <input className="input" placeholder="Job title" value={title} onChange={(e) => setTitle(e.target.value)} />
+            <input className="input" placeholder="Company" value={company} onChange={(e) => setCompany(e.target.value)} />
+          </div>
+          <textarea
+            className="input h-56 w-full resize-y font-mono text-xs"
+            placeholder="Paste the full job description here…"
+            value={pasteDraft}
+            onChange={(e) => setPasteDraft(e.target.value)}
+            autoFocus
+          />
+          <div className="mt-2 flex gap-2">
+            <button
+              className={btn.primary}
+              disabled={pasteDraft.trim().length < 30}
+              onClick={() => {
+                setText(pasteDraft.trim());
+                setUsedSelection(false);
+                setPhase('result');
+              }}
+            >
+              Analyze
+            </button>
+            {text && (
+              <button className={btn.secondary} onClick={() => setPhase('result')}>
+                Cancel
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {phase === 'result' && analysis && (
+        <div>
+          <div className="flex items-center gap-4">
+            <ScoreRing score={analysis.score} verdict={analysis.verdict} />
+            <div className="min-w-0 flex-1">
+              <VerdictBadge verdict={analysis.verdict} />
+              <h2 className="mt-1 truncate text-base font-semibold" title={title}>
+                {title || 'Untitled job'}
+              </h2>
+              <p className="truncate text-slate-600 dark:text-slate-400">{company || '—'}</p>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{experienceLine(analysis.experience, analysis.userYears)}</p>
+            </div>
+          </div>
+
+          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+            {usedSelection ? 'Using your selected text. ' : ''}
+            {analysis.requirements.length} skills detected ·{' '}
+            <button
+              className={btn.ghost + ' text-xs'}
+              onClick={() => {
+                setPasteDraft(text);
+                setNotice(null);
+                setPhase('paste');
+              }}
+            >
+              Edit / paste JD
+            </button>
+          </p>
+
+          {analysis.requirements.length === 0 && (
+            <p className="mt-2 rounded-md bg-amber-50 p-2 text-xs text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">
+              No known skills found. Is this a job description? Try selecting the JD text or pasting it.
+            </p>
+          )}
+
+          <ChipGroup title="I have" reqs={analysis.have} tone="green" />
+          <ChipGroup title="Partial" reqs={analysis.partial} tone="yellow" />
+          <ChipGroup title="Missing — required" reqs={analysis.missingRequired} tone="red" />
+          <ChipGroup title="Missing — nice to have" reqs={analysis.missingPreferred} tone="amber" />
+
+          {analysis.otherTech.length > 0 && (
+            <Section title="Other tech mentioned" count={analysis.otherTech.length}>
+              <div className="flex flex-wrap gap-1.5">
+                {analysis.otherTech.map((t) => (
+                  <Chip key={t} tone="grey" active={openTech === t} title="Click to add as a skill" onClick={() => setOpenTech(openTech === t ? null : t)}>
+                    {t} <span aria-hidden>+</span>
+                  </Chip>
+                ))}
+              </div>
+              {openTech && (
+                <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md bg-slate-50 p-2 dark:bg-slate-800">
+                  <span className="text-xs font-medium">{openTech}:</span>
+                  <button className={btn.secondary + ' !py-0.5 text-xs'} onClick={() => addCustom(openTech, true)}>
+                    + Add to my skills
+                  </button>
+                  <button className={btn.secondary + ' !py-0.5 text-xs'} onClick={() => addCustom(openTech, false)}>
+                    + Track as skill
+                  </button>
+                </div>
+              )}
+            </Section>
+          )}
+
+          {analysis.learn.length > 0 && (
+            <Section title="What to learn" count={analysis.learn.length}>
+              <ol className="space-y-2">
+                {analysis.learn.map((l) => (
+                  <li key={l.key} className="rounded-md border border-slate-200 p-2 dark:border-slate-700">
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold">{l.name}</span>
+                      <span
+                        className={`rounded px-1.5 text-[10px] font-semibold uppercase ${
+                          l.status === 'partial'
+                            ? 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/50 dark:text-yellow-200'
+                            : l.importance === 'required'
+                              ? 'bg-red-100 text-red-700 dark:bg-red-900/50 dark:text-red-200'
+                              : 'bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-200'
+                        }`}
+                      >
+                        {l.status === 'partial' ? 'partial' : l.importance}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">{l.tip}</p>
+                  </li>
+                ))}
+              </ol>
+            </Section>
+          )}
+
+          <div className="sticky bottom-0 -mx-4 mt-4 border-t border-slate-200 bg-white px-4 py-3 dark:border-slate-700 dark:bg-slate-900">
+            {saveMsg && (
+              <p className="mb-2 text-center text-xs font-medium text-emerald-600 dark:text-emerald-400" role="status">
+                {saveMsg}
+              </p>
+            )}
+            <div className="flex items-center gap-2">
+              <StatusSelect value={status} onChange={setStatus} />
+              <button className={btn.primary + ' flex-1 whitespace-nowrap'} onClick={save}>
+                {existing ? 'Update in tracker' : 'Save to tracker'}
+              </button>
+              <button className={btn.secondary + ' whitespace-nowrap'} onClick={openTracker}>
+                Open tracker
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ChipGroup({ title, reqs, tone }: { title: string; reqs: Requirement[]; tone: 'green' | 'yellow' | 'red' | 'amber' }) {
+  if (!reqs.length) return null;
+  return (
+    <Section title={title} count={reqs.length}>
+      <div className="flex flex-wrap gap-1.5">
+        {reqs.map((r) => (
+          <Chip key={r.key} tone={tone} title={chipTitle(r)}>
+            {r.status === 'have' && r.satisfiedBy ? `${r.satisfiedBy} (one of ${r.members?.length ?? 2})` : r.name}
+            {r.status === 'partial' && r.via && <span className="opacity-70">· via {r.via}</span>}
+          </Chip>
+        ))}
+      </div>
+    </Section>
+  );
+}
+
+function chipTitle(r: Requirement): string {
+  const parts = [r.importance === 'required' ? 'Required' : 'Nice to have'];
+  if (r.kind === 'group') parts.push(`any one counts: ${r.name.replace(/ \(any one.*$/, '')}`);
+  if (r.via) parts.push(`partial credit via ${r.via}`);
+  return parts.join(' · ');
+}
+
+function experienceLine(e: { min: number | null; max: number | null }, years: number): string {
+  if (e.min === null) return `No experience requirement found · you have ${years}`;
+  const asks = e.max !== null && e.max !== e.min ? `${e.min}–${e.max}` : e.max === null ? `${e.min}+` : `${e.min}`;
+  return `Asks ${asks} yrs · you have ${years}`;
+}

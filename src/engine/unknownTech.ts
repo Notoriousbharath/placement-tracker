@@ -1,0 +1,148 @@
+import { STOPWORDS } from './stopwords';
+import type { Segment } from './sections';
+import { segmentAt } from './sections';
+
+/**
+ * Finds tech-looking terms that are NOT in the dictionary (e.g. "Apache Camel", "Keycloak",
+ * "Liquibase", "Log4j", "SOAP") so the user can see everything the JD mentions.
+ */
+
+const VENDOR_MULTI =
+  /(?<![A-Za-z0-9_])(?:Apache|Spring|AWS|Amazon|Azure|Google|Microsoft|Oracle|IBM|Red\s+Hat|Adobe|Atlassian|HashiCorp|Netflix|Eclipse|JetBrains|Meta|Salesforce|SAP)\s+[A-Z][A-Za-z0-9.+#-]*(?:\s+[A-Z][A-Za-z0-9.+#-]*)?/g;
+const TOKEN = /(?<![A-Za-z0-9_@])[A-Za-z][A-Za-z0-9]*(?:[.+#-][A-Za-z0-9]+)*[+#]*(?![A-Za-z0-9_@])/g;
+const URLS_EMAILS = /\b(?:https?:\/\/|www\.)\S+|\S+@\S+\.\S+|\b[\w-]+\.(?:com|in|org|net|io|co|ai|dev)\b\S*/gi;
+const NOT_TECH_DIGIT = /^\d+(?:st|nd|rd|th|k|yrs?|years?|lpa|x|am|pm|d|h|m|hrs?|days?|months?|weeks?)$/i;
+const NOT_TECH_DOTTED = /^(?:e\.g|i\.e|u\.s|u\.k|b\.e|b\.tech|m\.tech|b\.sc|m\.sc|ph\.d|v\d+(?:\.\d+)*|\d+(?:\.\d+)+)$/i;
+
+const CUE_WORDS = new Set(['with', 'using', 'via', 'including', 'like', 'to', 'and', 'or', 'of', 'in', 'on']);
+const NON_TECH_SENTENCE =
+  /\b(?:report(?:ing|s)?\s+to|located|office|offices|based\s+(?:in|out\s+of)|contact|reach\s+out|apply|headquarter(?:s|ed)|clients?\s+(?:like|include)|customers?\s+(?:like|include)|brands?\s+like|companies\s+like|backed\s+by|funded\s+by|investors?|founded\s+by|partnered\s+with|recogni[sz]ed\s+by|featured\s+in)\b/i;
+
+export interface UnknownTechOptions {
+  /** Character spans already matched by the dictionary, phrases or custom skills. */
+  knownSpans: [number, number][];
+  /** All dictionary aliases, used to reject terms that the dictionary already understands. */
+  aliases: RegExp[];
+  /** Extra words to exclude, e.g. the company name and job title words. */
+  exclude?: string[];
+  segments: Segment[];
+  limit?: number;
+}
+
+const overlaps = (spans: [number, number][], s: number, e: number) => spans.some(([a, b]) => s < b && e > a);
+
+function isTechy(token: string): 'strong' | 'weak' | null {
+  if (token.length < 2 || token.length > 30) return null;
+  const lower = token.toLowerCase();
+  if (STOPWORDS.has(lower)) return null;
+  if (/^\d+$/.test(token)) return null;
+  if (NOT_TECH_DOTTED.test(token)) return null;
+
+  if (/[.+#]/.test(token) && /[A-Za-z]{2}/.test(token)) return 'strong'; // Socket.IO, Vue.js
+  if (/[A-Za-z]/.test(token) && /\d/.test(token) && !NOT_TECH_DIGIT.test(token)) return 'strong'; // Log4j, OAuth2
+  if (/[a-z][A-Z]/.test(token) || /^[A-Z]{2,}[a-z]{2,}/.test(token)) return 'strong'; // GraphQL, SonarQube, JUnit
+  if (/^[A-Z]{2,6}s?$/.test(token)) return 'strong'; // LDAP, SOAP, XML
+  if (/^[A-Z][a-z]{2,}$/.test(token)) return 'weak'; // Keycloak, Liquibase (needs context)
+  return null;
+}
+
+function isSentenceStart(text: string, index: number): boolean {
+  for (let i = index - 1; i >= 0; i--) {
+    const ch = text[i];
+    if (ch === ' ') continue;
+    return /[\n.!?:\-*(]/.test(ch);
+  }
+  return true;
+}
+
+function inListContext(text: string, start: number, end: number): boolean {
+  return /^\s*[,/|&]/.test(text.slice(end, end + 3)) || /[,/|&(]\s*$/.test(text.slice(Math.max(0, start - 3), start));
+}
+
+export function detectUnknownTech(rawText: string, opts: UnknownTechOptions): string[] {
+  const limit = opts.limit ?? 15;
+  // Blank out URLs/emails but keep offsets identical.
+  const text = rawText.replace(URLS_EMAILS, (m) => ' '.repeat(m.length));
+  const exclude = new Set((opts.exclude ?? []).flatMap((w) => w.toLowerCase().split(/[^a-z0-9.+#]+/)).filter((w) => w.length > 1));
+
+  const fullyKnown = (term: string) =>
+    opts.aliases.some((re) => {
+      const m = term.match(re);
+      return !!m && m[0].length === term.length;
+    });
+
+  const found: { term: string; index: number }[] = [];
+  const multiSpans: [number, number][] = [];
+
+  // Segments that contain at least one known skill — weak (plain Capitalised) terms need this.
+  const techSegments = new Set<Segment>();
+  for (const [s] of opts.knownSpans) {
+    const sg = segmentAt(opts.segments, s);
+    if (sg) techSegments.add(sg);
+  }
+
+  // 1) Vendor-prefixed multi-word terms: "Apache Camel", "AWS Glue".
+  for (const m of text.matchAll(VENDOR_MULTI)) {
+    let term = m[0].replace(/\s+/g, ' ');
+    // Trim trailing stop-words ("Microsoft Teams" stays, "Google Cloud experience" → "Google Cloud").
+    const words = term.split(' ');
+    while (words.length > 1 && STOPWORDS.has(words[words.length - 1].toLowerCase())) words.pop();
+    if (words.length < 2) continue;
+    term = words.join(' ');
+    const start = m.index!;
+    const end = start + term.length;
+    if (fullyKnown(term)) continue;
+    // Skip if a single known match already covers the whole term.
+    if (opts.knownSpans.some(([a, b]) => a <= start && b >= end)) continue;
+    multiSpans.push([start, end]);
+    found.push({ term, index: start });
+  }
+
+  // 2) Single tokens. Strong ones first (they also mark their sentence as "techy").
+  const weak: { token: string; start: number; end: number }[] = [];
+  for (const m of text.matchAll(TOKEN)) {
+    const token = m[0];
+    const start = m.index!;
+    const end = start + token.length;
+    if (overlaps(opts.knownSpans, start, end) || overlaps(multiSpans, start, end)) continue;
+    const kind = isTechy(token);
+    if (!kind) continue;
+    if (exclude.has(token.toLowerCase())) continue;
+    if (kind === 'weak') {
+      weak.push({ token, start, end });
+      continue;
+    }
+    if (fullyKnown(token)) continue;
+    found.push({ term: token, index: start });
+  }
+  for (const f of found) {
+    const sg = segmentAt(opts.segments, f.index);
+    if (sg) techSegments.add(sg);
+  }
+
+  // 3) Weak tokens (plain Capitalised words like "Keycloak") need tech context: a known skill in
+  //    the same sentence, a list position, or a cue word right before ("with Keycloak").
+  for (const w of weak) {
+    const sg = segmentAt(opts.segments, w.start);
+    if (!sg || NON_TECH_SENTENCE.test(sg.text)) continue;
+    const prevWord = /([A-Za-z']+)\W*$/.exec(text.slice(Math.max(0, w.start - 20), w.start))?.[1]?.toLowerCase();
+    const cue = !!prevWord && CUE_WORDS.has(prevWord);
+    const list = inListContext(text, w.start, w.end);
+    const midSentence = !isSentenceStart(text, w.start);
+    const ok = (techSegments.has(sg) && (midSentence || list)) || (cue && midSentence);
+    if (!ok || fullyKnown(w.token)) continue;
+    found.push({ term: w.token, index: w.start });
+  }
+
+  found.sort((a, b) => a.index - b.index);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const f of found) {
+    const key = f.term.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(f.term);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
