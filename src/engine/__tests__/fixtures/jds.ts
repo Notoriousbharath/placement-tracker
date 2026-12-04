@@ -87,6 +87,25 @@ Key Skills
 Java, Spring Boot, Microservices, Hibernate, REST API, SQL, Kafka, Docker, Kubernetes, Jenkins, AWS, Angular, Keycloak`,
 };
 
+/**
+ * Google-style Staff role as read from LinkedIn: location glued to the next heading
+ * ("Canada.Minimum"), Google product names, and real security/LLM tooling terms.
+ */
+export const GOOGLE_STAFF = {
+  title: 'Staff Software Engineer, Google Chat Client-Side',
+  company: 'Google',
+  text: `Google | Waterloo, ON, Canada.Minimum qualifications:
+- Bachelor's degree or equivalent practical experience.
+- 8 years of experience in software development with Java or C++.
+- Experience with web security, including Content Security Policy and Subresource Integrity.
+Preferred qualifications:
+- Experience with end-to-end encryption (E2EE) and key management services such as KMS.
+- Experience with Keycloak, Langfuse or Apache Camel.
+- Experience with TypeScript and React.
+About the job
+Google Chat is used by millions of people. As a Staff engineer on the Google Chat team you will partner with Google DeepMind to build new Chat experiences, and create content that keeps users safe. Our team ships features to Google Chat.`,
+};
+
 /** No standard headings, informal wording, phrase-only requirements. */
 export const UNUSUAL_WORDING = {
   title: 'Backend Engineer, Money Movement',

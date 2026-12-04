@@ -7,7 +7,7 @@ import {
   findOccurrences,
   findPhraseOccurrences,
 } from './match';
-import { computeScore, skillCoverage, verdictFor } from './score';
+import { applyGuards, computeScore, skillCoverage } from './score';
 import { normalizeText, segmentText } from './sections';
 import type { AnalysisResult, CustomSkill, JobInput, Profile } from './types';
 import { detectUnknownTech } from './unknownTech';
@@ -15,13 +15,13 @@ import { detectUnknownTech } from './unknownTech';
 export * from './types';
 export { SKILLS, SKILL_BY_ID } from './skills';
 export { GROUPS } from './groups';
-export { VERDICT_LABEL, verdictFor } from './score';
+export { VERDICT_LABEL, verdictFor, hasExperienceGap } from './score';
 export { rankLearnNext, type LearnRank, type MissingSkillRef } from './learn';
 export { buildDictionary } from './match';
 export { parseExperience } from './experience';
 
 /** Bump when matching logic changes so saved jobs get re-scored automatically. */
-export const ENGINE_VERSION = 1;
+export const ENGINE_VERSION = 2;
 
 /**
  * Analyse a job description against the user's profile. Pure function: no chrome APIs,
@@ -48,7 +48,7 @@ export function analyzeJob(input: JobInput, profile: Profile, custom: CustomSkil
   const experience = parseExperience(text);
   const expFit = experienceFit(profile.years, experience);
   const coverage = skillCoverage(requirements);
-  const score = computeScore(coverage, expFit);
+  const guarded = applyGuards(computeScore(coverage, expFit), profile.years, experience.min, input.title);
 
   const otherTech = detectUnknownTech(text, {
     knownSpans: [...occurrences, ...phraseOccurrences].map((o) => [o.start, o.end] as [number, number]),
@@ -58,8 +58,9 @@ export function analyzeJob(input: JobInput, profile: Profile, custom: CustomSkil
   });
 
   return {
-    score,
-    verdict: verdictFor(score),
+    score: guarded.score,
+    verdict: guarded.verdict,
+    warnings: guarded.warnings,
     coverage,
     experienceFit: expFit,
     experience,

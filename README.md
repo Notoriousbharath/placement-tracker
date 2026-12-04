@@ -51,6 +51,8 @@ score = 85% × skill coverage + 15% × experience fit
 ```
 
 - **Skill coverage:** each detected skill has a weight (required = 1, nice-to-have = 0.4) and earns credit: have = 1, partial = 0.5, missing = 0.
+- **Experience gap:** if you have less than 60% of the minimum years asked (e.g. 8+ asked, you have 3), the score is capped at 49% ("Not yet") and the popup shows "Experience gap: needs 8+ yrs, you have 3".
+- **Seniority mismatch:** titles with Staff / Principal / Lead / Architect / Senior Manager show a warning chip when you have under 6 years. This doesn't change the score.
 - **Experience fit:** your years ÷ the minimum asked, capped at 1. "3-5 years" → 3. "4+ yrs", "minimum 3 years" and "5 or more years" are understood too. Text like "25 years in business" is ignored.
 
 Skill detection (`src/engine/`):

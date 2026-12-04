@@ -8,7 +8,29 @@ import { segmentAt } from './sections';
  */
 
 const VENDOR_MULTI =
-  /(?<![A-Za-z0-9_])(?:Apache|Spring|AWS|Amazon|Azure|Google|Microsoft|Oracle|IBM|Red\s+Hat|Adobe|Atlassian|HashiCorp|Netflix|Eclipse|JetBrains|Meta|Salesforce|SAP)\s+[A-Z][A-Za-z0-9.+#-]*(?:\s+[A-Z][A-Za-z0-9.+#-]*)?/g;
+  /(?<![A-Za-z0-9_])(Apache|Spring|AWS|Amazon|Azure|Google|Microsoft|Oracle|IBM|Red\s+Hat|Adobe|Atlassian|HashiCorp|Netflix|Eclipse|JetBrains|Meta|Salesforce|SAP|Apple)\s+([A-Z][A-Za-z0-9.+#/-]*(?:\s+[A-Z][A-Za-z0-9.+#/-]*)?)/g;
+
+/** Vendors whose "<Vendor> <Name>" is practically always a developer tool. */
+const DEV_VENDORS = /^(?:Apache|Spring|AWS|Azure|HashiCorp|Eclipse|JetBrains)$/;
+/**
+ * Product companies: "<Vendor> <Product>" is only a skill when the product is a known dev tool
+ * ("Google BigQuery" yes; "Google Chat", "Google DeepMind" no).
+ */
+const VENDOR_DEV_PRODUCTS: Record<string, RegExp> = {
+  Google: /^(?:Cloud(?:\s+\w+)?|BigQuery|Kubernetes\s+Engine|Pub\/Sub|Firebase|Apigee|Dataflow|Dataproc|Spanner|Bigtable|Guava|Closure(?:\s+Compiler)?|Lighthouse|Test|Protocol\s+Buffers|Analytics|Tag\s+Manager|Maps\s+(?:API|SDK|Platform)|Workspace\s+APIs?|Apps\s+Script|Colab|Vertex(?:\s+AI)?|Gemini\s+API)$/i,
+  Microsoft: /^(?:SQL\s+Server|Power\s+(?:BI|Apps|Automate|Platform)|Graph(?:\s+API)?|Dynamics(?:\s+365)?|Fabric|Entra(?:\s+ID)?|Intune|Visual\s+Studio|Exchange\s+Server|Azure(?:\s+\w+)?|Playwright)$/i,
+  Amazon: /^(?:Web\s+Services|S3|EC2|Redshift|Kinesis|SQS|SNS|DynamoDB|Aurora|Bedrock|SageMaker|ECS|EKS|RDS|CloudFront|Lambda|MSK|OpenSearch|Athena|Glue|EMR|Cognito|API\s+Gateway)$/i,
+  Oracle: /^(?:Database|Cloud(?:\s+\w+)?|WebLogic|Forms|Fusion|E-?Business\s+Suite|APEX|Exadata|GoldenGate)$/i,
+  IBM: /^(?:MQ|Db2|WebSphere(?:\s+\w+)?|Cloud|Integration\s+Bus|DataPower|Cognos|Mainframe)$/i,
+  'Red Hat': /^(?:OpenShift|Enterprise\s+Linux|Fuse|JBoss(?:\s+\w+)?|Ansible|AMQ|Quarkus)$/i,
+  Adobe: /^(?:Experience\s+Manager|AEM|Analytics|Target|Commerce|Campaign)$/i,
+  Atlassian: /^(?:Jira|Confluence|Bitbucket|Bamboo)$/i,
+  Netflix: /^(?:OSS|Eureka|Zuul|Hystrix|Conductor)$/i,
+  Meta: /^(?:Llama(?:\s+\d)?|React|GraphQL|PyTorch)$/i,
+  Salesforce: /^(?:Apex|Lightning(?:\s+\w+)?|Commerce\s+Cloud|Marketing\s+Cloud|Service\s+Cloud|Sales\s+Cloud|CPQ|MuleSoft)$/i,
+  SAP: /^(?:ABAP|HANA|Fiori|S\/4\s*HANA|BTP|CPI|PI\/PO|UI5)$/i,
+  Apple: /^(?:Swift(?:UI)?|Xcode|Core\s+Data|CloudKit|ARKit)$/i,
+};
 const TOKEN = /(?<![A-Za-z0-9_@])[A-Za-z][A-Za-z0-9]*(?:[.+#-][A-Za-z0-9]+)*[+#]*(?![A-Za-z0-9_@])/g;
 const URLS_EMAILS = /\b(?:https?:\/\/|www\.)\S+|\S+@\S+\.\S+|\b[\w-]+\.(?:com|in|org|net|io|co|ai|dev)\b\S*/gi;
 const NOT_TECH_DIGIT = /^\d+(?:st|nd|rd|th|k|yrs?|years?|lpa|x|am|pm|d|h|m|hrs?|days?|months?|weeks?)$/i;
@@ -101,15 +123,36 @@ export function detectUnknownTech(rawText: string, opts: UnknownTechOptions): st
     if (sg) techSegments.add(sg);
   }
 
-  // 1) Vendor-prefixed multi-word terms: "Apache Camel", "AWS Glue".
+  // 1) Vendor-prefixed multi-word terms: "Apache Camel", "AWS Glue". Product names from product
+  //    companies ("Google Chat", "Google DeepMind") are consumed but not reported.
   for (const m of text.matchAll(VENDOR_MULTI)) {
-    let term = m[0].replace(/\s+/g, ' ');
-    // Trim trailing stop-words ("Microsoft Teams" stays, "Google Cloud experience" → "Google Cloud").
-    const words = term.split(' ');
-    while (words.length > 1 && STOPWORDS.has(words[words.length - 1].toLowerCase())) words.pop();
-    if (words.length < 2) continue;
-    term = words.join(' ');
+    const vendor = m[1].replace(/\s+/g, ' ');
     const start = m.index!;
+    const fullEnd = start + m[0].length;
+    // Product words. A word ending in punctuation ends the name ("Apache Camel. Experience…" →
+    // "Camel"); trailing stop-words are dropped ("Google Cloud experience" → "Cloud").
+    const words: string[] = [];
+    for (const raw of m[2].split(/\s+/)) {
+      const w = raw.replace(/[.,;:/-]+$/, '');
+      if (w) words.push(w);
+      if (w !== raw) break;
+    }
+    while (words.length && STOPWORDS.has(words[words.length - 1].toLowerCase())) words.pop();
+    if (!words.length) continue;
+
+    let product = words.join(' ');
+    if (!DEV_VENDORS.test(vendor)) {
+      const allow = VENDOR_DEV_PRODUCTS[vendor];
+      if (allow?.test(product)) {
+        // full product matched
+      } else if (words.length > 1 && allow?.test(words[0])) {
+        product = words[0];
+      } else {
+        multiSpans.push([start, fullEnd]); // consume "Google DeepMind" so "DeepMind" isn't reported alone
+        continue;
+      }
+    }
+    const term = `${vendor} ${product}`;
     const end = start + term.length;
     if (fullyKnown(term)) continue;
     // Skip if a single known match already covers the whole term.
@@ -157,11 +200,14 @@ export function detectUnknownTech(rawText: string, opts: UnknownTechOptions): st
   // 4) Plain Capitalised words ("Keycloak") need more: never part of a multi-word proper noun
   //    ("Southeast Asia"), and either a cue word right before ("with Keycloak") or a list
   //    position next to something already known ("Java, Keycloak").
+  // Plain English words appear in lower case elsewhere in the JD ("content", "chat"); tool names don't.
+  const lowerWords = new Set(text.match(/(?<![A-Za-z])[a-z]{3,}(?![A-Za-z])/g) ?? []);
   for (const w of weak) {
     const sg = segmentAt(opts.segments, w.start);
     if (!sg || NON_TECH_SENTENCE.test(sg.text)) continue;
+    if (lowerWords.has(w.token.toLowerCase())) continue;
     const list = inListContext(text, w.start, w.end);
-    if (!list && inProperNoun(text, w.start, w.end)) continue;
+    if (inProperNoun(text, w.start, w.end)) continue;
     const prevWord = /([A-Za-z']+)\W*$/.exec(text.slice(Math.max(0, w.start - 20), w.start))?.[1]?.toLowerCase();
     const midSentence = !isSentenceStart(text, w.start);
     const strongCue = !!prevWord && STRONG_CUES.has(prevWord) && midSentence;

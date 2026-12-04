@@ -41,6 +41,8 @@ backend back-end fullstack full-stack uis apps app server servers client databas
 fintech edtech healthtech insurtech proptech regtech adtech martech agritech legaltech cleantech foodtech deeptech climatetech wealthtech
 southeast northeast southwest northwest asia africa pacific latam mena gcc emirates gulf
 pos braintrust
+canada waterloo toronto ontario vancouver montreal quebec ottawa calgary california seattle washington texas austin dallas york francisco boston chicago atlanta denver sunnyvale cupertino kirkland redmond zurich dublin ireland paris france berlin munich germany amsterdam netherlands poland warsaw krakow london england scotland japan tokyo china beijing shanghai shenzhen hong kong taiwan taipei korea seoul sydney melbourne australia brazil mexico israel aviv spain madrid barcelona sweden stockholm switzerland italy milan malaysia indonesia jakarta vietnam philippines manila thailand bangkok uae saudi arabia riyadh qatar doha kenya nigeria egypt pakistan bangladesh nepal lanka colombo
+content chat client clients side subresource integrity messaging privacy safety trust policy policies consumer billions millions research infrastructure search maps meet mail gmail calendar photos workspace assistant youtube deepmind alphabet google microsoft amazon apple facebook meta adobe ibm netflix uber airbnb
 linkedin naukri glassdoor indeed instahire wellfound angellist
 `;
 

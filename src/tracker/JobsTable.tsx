@@ -112,6 +112,15 @@ export default function JobsTable({ jobs, onChange }: { jobs: SavedJob[]; onChan
                         {j.company || '—'}
                         {j.experienceText ? ` · ${j.experienceText}` : ''}
                       </div>
+                      {(j.warnings ?? []).length > 0 && (
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {j.warnings!.map((w) => (
+                            <Chip key={w.kind} tone={w.kind === 'experience-gap' ? 'red' : 'amber'}>
+                              ⚠ {w.kind === 'experience-gap' ? 'Experience gap' : 'Seniority mismatch'}
+                            </Chip>
+                          ))}
+                        </div>
+                      )}
                     </td>
                     <td className="px-3 py-2.5 text-xs text-slate-600 dark:text-slate-300">{j.source}</td>
                     <td className="max-w-[18rem] px-3 py-2.5">

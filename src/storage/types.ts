@@ -1,5 +1,5 @@
 import type { MissingSkillRef } from '../engine/learn';
-import type { Verdict } from '../engine/types';
+import type { AnalysisWarning, Verdict } from '../engine/types';
 
 export const JOB_STATUSES = ['Saved', 'Applied', 'Interview', 'Offer', 'Rejected'] as const;
 export type JobStatus = (typeof JOB_STATUSES)[number];
@@ -23,5 +23,7 @@ export interface SavedJob {
   verdict: Verdict;
   missing: MissingSkillRef[];
   experienceText: string | null;
+  /** Experience-gap / seniority warnings from the last analysis. */
+  warnings?: AnalysisWarning[];
   engineVersion: number;
 }

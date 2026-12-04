@@ -75,9 +75,16 @@ export interface LearnItem {
   tip: string;
 }
 
+export interface AnalysisWarning {
+  kind: 'experience-gap' | 'seniority';
+  message: string;
+}
+
 export interface AnalysisResult {
   score: number; // 0–100
   verdict: Verdict;
+  /** Experience gap / seniority mismatch notes. An experience gap also caps the score. */
+  warnings: AnalysisWarning[];
   coverage: number; // 0–1
   experienceFit: number; // 0–1
   experience: ExperienceReq;

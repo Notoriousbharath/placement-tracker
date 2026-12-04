@@ -46,10 +46,13 @@ export function sourceFromUrl(url: string): JobSource {
 
 export const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
-export function snapshot(a: AnalysisResult): Pick<SavedJob, 'score' | 'verdict' | 'missing' | 'experienceText' | 'engineVersion'> {
+export function snapshot(
+  a: AnalysisResult,
+): Pick<SavedJob, 'score' | 'verdict' | 'missing' | 'experienceText' | 'warnings' | 'engineVersion'> {
   return {
     score: a.score,
     verdict: a.verdict,
+    warnings: a.warnings,
     missing: [...a.missingRequired, ...a.missingPreferred].map((r) => ({
       key: r.key,
       name: r.name,
@@ -118,7 +121,7 @@ function csvCell(v: string | number): string {
 export function jobsToCsv(jobs: SavedJob[]): string {
   const header = [
     'Match %', 'Verdict', 'Title', 'Company', 'Source', 'Status', 'Missing required', 'Missing nice-to-have',
-    'Experience asked', 'URL', 'Saved on', 'Updated on',
+    'Experience asked', 'Warnings', 'URL', 'Saved on', 'Updated on',
   ];
   const date = (t: number) => new Date(t).toISOString().slice(0, 10);
   const rows = jobs.map((j) => [
@@ -131,6 +134,7 @@ export function jobsToCsv(jobs: SavedJob[]): string {
     j.missing.filter((m) => m.importance === 'required').map((m) => m.name).join('; '),
     j.missing.filter((m) => m.importance === 'preferred').map((m) => m.name).join('; '),
     j.experienceText ?? '',
+    (j.warnings ?? []).map((w) => w.message).join('; '),
     j.url.startsWith('pasted:') ? '' : j.url,
     date(j.savedAt),
     date(j.updatedAt),

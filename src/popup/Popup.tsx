@@ -178,6 +178,24 @@ export default function Popup() {
             </div>
           </div>
 
+          {analysis.warnings.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {analysis.warnings.map((w) => (
+                <Chip
+                  key={w.kind}
+                  tone={w.kind === 'experience-gap' ? 'red' : 'amber'}
+                  title={
+                    w.kind === 'experience-gap'
+                      ? 'You have less than 60% of the required years, so the score is capped at 49%.'
+                      : 'Senior title — usually needs 6+ years.'
+                  }
+                >
+                  ⚠ {w.message}
+                </Chip>
+              ))}
+            </div>
+          )}
+
           <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
             {usedSelection ? 'Using your selected text. ' : ''}
             {analysis.requirements.length} skills detected ·{' '}

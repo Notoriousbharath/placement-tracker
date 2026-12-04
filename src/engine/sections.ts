@@ -18,6 +18,9 @@ export function normalizeText(raw: string): string {
     .replace(/[“”]/g, '"')
     .replace(/[​-‍﻿]/g, '')
     .replace(/[ ]*[•●▪◦■►▸✓✔➢➤⦿⁃][ ]*/g, '\n- ')
+    // Text glued across lines/headings by the page ("Canada.Minimum qualifications"): split it.
+    // Requires 3+ lower-case letters after the capital, so "Node.Js"/"ASP.NET"/"Socket.IO" stay intact.
+    .replace(/([a-z]{2,})\.([A-Z][a-z]{2,})/g, '$1.\n$2')
     .replace(/[ ]{2,}/g, ' ')
     .replace(/\n{3,}/g, '\n\n');
 }
