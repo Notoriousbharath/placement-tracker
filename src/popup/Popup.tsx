@@ -54,8 +54,8 @@ export default function Popup() {
   const [openTech, setOpenTech] = useState<string | null>(null);
   const page = useRef<{ job?: ExtractedJob; error?: string }>({});
 
-  function show(force: boolean) {
-    const d = decide(page.current.job, { minDescriptionLength: SELECTORS.minDescriptionLength, error: page.current.error, force });
+  function show() {
+    const d = decide(page.current.job, { minDescriptionLength: SELECTORS.minDescriptionLength, error: page.current.error });
     if (d.phase === 'result') setText(d.text);
     if (d.phase === 'paste') setNotice(d.notice);
     setPhase(d.phase);
@@ -73,7 +73,7 @@ export default function Popup() {
         setCompany(read.job.company);
         setUsedSelection(read.job.usedSelection);
       }
-      show(false);
+      show();
     })();
   }, []);
 
@@ -144,9 +144,6 @@ export default function Popup() {
               }}
             >
               Paste JD
-            </button>
-            <button className={btn.secondary} onClick={() => show(true)}>
-              Analyze this page anyway
             </button>
           </div>
         </div>

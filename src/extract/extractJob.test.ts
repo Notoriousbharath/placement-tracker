@@ -207,19 +207,19 @@ describe('Generic sites', () => {
 describe('Job-page detection (JOB_SITES allowlist + JobPosting JSON-LD)', () => {
   const SITE_JD = LONG_JD.repeat(2); // generic selectors need 300+ chars
   const CHAT_PAGE =`<main><h1>New chat</h1><div class="description">${LONG_JD}</div><button>Show more</button></main>`;
-  const run = async (opts: { force?: boolean } = {}) => {
+  const run = async () => {
     const job = await extractJob(CFG);
-    return { job, d: decide(job, { minDescriptionLength: CFG.minDescriptionLength, ...opts }) };
+    return { job, d: decide(job, { minDescriptionLength: CFG.minDescriptionLength }) };
   };
 
-  it('claude.ai is not analyzed: nothing clicked, no retry, popup asks', async () => {
+  it('claude.ai is not analyzed: page not read, nothing clicked, no retry, popup offers Paste JD', async () => {
     page('https://claude.ai/chat/123', CHAT_PAGE, 'Claude');
     let clicks = 0;
     document.querySelector('button')!.addEventListener('click', () => clicks++);
     const t0 = Date.now();
     const { job, d } = await run();
     expect(Date.now() - t0).toBeLessThan(200);
-    expect(job.isJobPage).toBe(false);
+    expect(job).toMatchObject({ isJobPage: false, description: '' });
     expect(clicks).toBe(0);
     expect(d).toEqual({ phase: 'notjob' });
   });
@@ -230,12 +230,6 @@ describe('Job-page detection (JOB_SITES allowlist + JobPosting JSON-LD)', () => 
     const { job, d } = await run();
     expect(job).toMatchObject({ usedSelection: true, isJobPage: false, description: LONG_JD.trim() });
     expect(d).toEqual({ phase: 'result', text: LONG_JD.trim() });
-  });
-
-  it('"Analyze this page anyway" analyzes a non-job page', async () => {
-    page('https://claude.ai/chat/123', CHAT_PAGE, 'Claude');
-    const { d } = await run({ force: true });
-    expect(d.phase).toBe('result');
   });
 
   it.each([
@@ -301,9 +295,9 @@ describe('decide (popup)', () => {
     expect(decide({ ...base, description: 'short' }, { minDescriptionLength: min }).phase).toBe('paste');
   });
 
-  it('not a job page → notjob; forced with too little text → paste', () => {
+  it('not a job page → notjob, even if it has plenty of text', () => {
     expect(decide({ ...base, isJobPage: false }, { minDescriptionLength: min })).toEqual({ phase: 'notjob' });
-    expect(decide({ ...base, isJobPage: false, description: 'x' }, { minDescriptionLength: min, force: true }).phase).toBe('paste');
+    expect(decide({ ...base, isJobPage: false, description: '' }, { minDescriptionLength: min })).toEqual({ phase: 'notjob' });
   });
 
   it('a selection is analyzed on non-job pages', () => {

@@ -32,7 +32,7 @@ After changing code, run `npm run build` again and click the ↻ reload button o
    - Lever, Greenhouse, Workday (`myworkdayjobs.com`), SmartRecruiters and Ashby
    - any page with schema.org `JobPosting` data (most company career pages have it)
 
-   On any other page the popup says **"This doesn't look like a job page."** and offers **Paste JD** or **Analyze this page anyway**. The list is `JOB_SITES` in [`src/config/selectors.ts`](src/config/selectors.ts).
+   On any other page the popup says **"This doesn't look like a job page."** and offers **Paste JD** (or select the JD text and click the icon again). The list is `JOB_SITES` in [`src/config/selectors.ts`](src/config/selectors.ts).
 2. The popup shows:
    - a **score ring** coloured by verdict: **Ready - apply** (75%+), **Almost there** (50–74%), **Not yet - upskill first** (<50%)
    - the experience line, e.g. `Asks 3–5 yrs · you have 3`

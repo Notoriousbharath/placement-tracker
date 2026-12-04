@@ -23,8 +23,8 @@ export interface ExtractedJob {
  *     description, untouched. Nothing on the page is clicked in that case (clicking would
  *     clear the selection).
  *  2. Pages that are not job pages (not in cfg.jobSites and no schema.org JobPosting) are
- *     read once, passively — nothing clicked, no retry — and flagged isJobPage: false so the
- *     popup asks before analysing.
+ *     not read: nothing clicked, no retry, empty description, isJobPage: false. The popup
+ *     then offers Paste JD.
  *  3. On job pages the job is read automatically: site selectors, then class-independent
  *     fallbacks (the "About the job" section, "Title | Company | LinkedIn" from the tab
  *     title, a company link near the description). "See more" is clicked and reading is
@@ -269,10 +269,9 @@ export async function extractJob(cfg: SelectorConfig): Promise<ExtractedJob> {
     return { url: location.href, site, title: r.title, company: r.company, description: selection, usedSelection: true, isJobPage };
   }
 
-  // ── 2. Not a job page: one passive read (kept for "Analyze this page anyway") ───────
+  // ── 2. Not a job page: don't read the page content ───────────────────────────────────
   if (!isJobPage) {
-    const r = read();
-    return { url: location.href, site, title: r.title, company: r.company, description: r.description, usedSelection: false, isJobPage };
+    return { url: location.href, site, title: '', company: '', description: '', usedSelection: false, isJobPage };
   }
 
   // ── 3. Job page: automatic reading with "See more" + retry ─────────────────────────
