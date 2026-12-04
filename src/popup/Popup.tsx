@@ -3,12 +3,13 @@ import { SELECTORS } from '../config/selectors';
 import { analyzeJob, type CustomSkill, type Profile, type Requirement } from '../engine';
 import { extractJob, type ExtractedJob } from '../extract/extractJob';
 import { pickBest } from '../extract/pickBest';
+import { decide } from '../extract/decide';
 import { Chip, ScoreRing, Section, StatusSelect, VerdictBadge, btn } from '../components/ui';
 import { canonicalUrl, newId, upsertJob } from '../storage/jobs';
 import { customId, loadAll, saveJobs, saveProfile, type AppData } from '../storage/storage';
 import type { JobStatus } from '../storage/types';
 
-type Phase = 'loading' | 'result' | 'paste';
+type Phase = 'loading' | 'result' | 'paste' | 'notjob';
 
 const openTracker = () => chrome.tabs.create({ url: chrome.runtime.getURL('tracker.html') });
 
@@ -51,29 +52,28 @@ export default function Popup() {
   const [status, setStatus] = useState<JobStatus>('Saved');
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
   const [openTech, setOpenTech] = useState<string | null>(null);
+  const page = useRef<{ job?: ExtractedJob; error?: string }>({});
+
+  function show(force: boolean) {
+    const d = decide(page.current.job, { minDescriptionLength: SELECTORS.minDescriptionLength, error: page.current.error, force });
+    if (d.phase === 'result') setText(d.text);
+    if (d.phase === 'paste') setNotice(d.notice);
+    setPhase(d.phase);
+  }
 
   useEffect(() => {
     (async () => {
-      const [appData, page] = await Promise.all([loadAll(), readActiveTab()]);
+      const [appData, read] = await Promise.all([loadAll(), readActiveTab()]);
       setData(appData);
-      const tabUrl = page.job?.url ?? page.tabUrl ?? '';
+      page.current = read;
+      const tabUrl = read.job?.url ?? read.tabUrl ?? '';
       setUrl(/^https?:/i.test(tabUrl) ? tabUrl : '');
-      if (page.job) {
-        setTitle(page.job.title);
-        setCompany(page.job.company);
-        setUsedSelection(page.job.usedSelection);
+      if (read.job) {
+        setTitle(read.job.title);
+        setCompany(read.job.company);
+        setUsedSelection(read.job.usedSelection);
       }
-      const desc = page.job?.description ?? '';
-      if (desc.length >= SELECTORS.minDescriptionLength) {
-        setText(desc);
-        setPhase('result');
-      } else {
-        setNotice(
-          page.error ??
-            'No job description found on this page. Paste it below — or select the JD text on the page and click the icon again.',
-        );
-        setPhase('paste');
-      }
+      show(false);
     })();
   }, []);
 
@@ -128,6 +128,29 @@ export default function Popup() {
           Open tracker →
         </button>
       </header>
+
+      {phase === 'notjob' && (
+        <div className="py-4 text-center">
+          <p className="text-base font-semibold">This doesn't look like a job page.</p>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            Tip: select the job description text on the page and click the icon again.
+          </p>
+          <div className="mt-4 flex justify-center gap-2">
+            <button
+              className={btn.primary}
+              onClick={() => {
+                setNotice(null);
+                setPhase('paste');
+              }}
+            >
+              Paste JD
+            </button>
+            <button className={btn.secondary} onClick={() => show(true)}>
+              Analyze this page anyway
+            </button>
+          </div>
+        </div>
+      )}
 
       {phase === 'paste' && (
         <div>

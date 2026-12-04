@@ -26,14 +26,20 @@ After changing code, run `npm run build` again and click the ↻ reload button o
 
 ## Using it
 
-1. Open a job post on LinkedIn or Naukri and click the extension icon.
+1. Open a job post and click the extension icon. Pages are scored automatically only on job sites:
+   - LinkedIn `/jobs/` pages (not the feed or profiles) and Naukri job listings
+   - Indeed, Glassdoor, foundit, Instahyre, Wellfound, Cutshort, hirist, iimjobs, Shine, Monster and Internshala
+   - Lever, Greenhouse, Workday (`myworkdayjobs.com`), SmartRecruiters and Ashby
+   - any page with schema.org `JobPosting` data (most company career pages have it)
+
+   On any other page the popup says **"This doesn't look like a job page."** and offers **Paste JD** or **Analyze this page anyway**. The list is `JOB_SITES` in [`src/config/selectors.ts`](src/config/selectors.ts).
 2. The popup shows:
    - a **score ring** coloured by verdict: **Ready - apply** (75%+), **Almost there** (50–74%), **Not yet - upskill first** (<50%)
    - the experience line, e.g. `Asks 3–5 yrs · you have 3`
    - skill chips: **I have** (green), **Partial** (yellow), **Missing — required** (red), **Missing — nice to have** (amber), and **Other tech mentioned** (grey). Click a grey chip to **+ Add to my skills** or **+ Track as skill**.
    - **What to learn**, with a tip for each missing skill (required first)
    - a status dropdown and **Save to tracker**. If the job is already saved, it's updated instead of duplicated.
-3. **Any other site:** select the job description text on the page (more than 150 characters), then click the icon. The selection is used instead of the page.
+3. **Any site:** select the job description text on the page (more than 150 characters), then click the icon. The selection is always analysed, on every site, instead of the page.
 4. **Fallback:** if nothing could be read, paste the JD into the popup. You can also use **Edit / paste JD** at any time.
 5. **Open tracker** shows:
    - stat cards

@@ -13,5 +13,7 @@ export function pickBest(frames: { job: ExtractedJob | undefined | null; main: b
     url: main?.url ?? pick.url,
     title: pick.title || main?.title || '',
     company: pick.company || main?.company || '',
+    // A job board can render the posting in a frame: any frame being a job page counts.
+    isJobPage: valid.some((f) => f.job.isJobPage),
   };
 }

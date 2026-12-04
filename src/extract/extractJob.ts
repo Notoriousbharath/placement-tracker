@@ -7,6 +7,8 @@ export interface ExtractedJob {
   company: string;
   description: string;
   usedSelection: boolean;
+  /** On a JOB_SITES page, or the page has schema.org JobPosting data. */
+  isJobPage: boolean;
 }
 
 /**
@@ -20,7 +22,10 @@ export interface ExtractedJob {
  *  1. A text selection longer than cfg.minSelectionLength is read FIRST and used as the
  *     description, untouched. Nothing on the page is clicked in that case (clicking would
  *     clear the selection).
- *  2. Otherwise the job is read automatically: site selectors, then class-independent
+ *  2. Pages that are not job pages (not in cfg.jobSites and no schema.org JobPosting) are
+ *     read once, passively — nothing clicked, no retry — and flagged isJobPage: false so the
+ *     popup asks before analysing.
+ *  3. On job pages the job is read automatically: site selectors, then class-independent
  *     fallbacks (the "About the job" section, "Title | Company | LinkedIn" from the tab
  *     title, a company link near the description). "See more" is clicked and reading is
  *     retried for up to cfg.retryMs while the page renders.
@@ -141,20 +146,22 @@ export async function extractJob(cfg: SelectorConfig): Promise<ExtractedJob> {
   };
 
   // Structured data (schema.org JobPosting) — present on many career sites.
-  const fromJsonLd = (): { title?: string; company?: string; description?: string } => {
-    let ld: { title?: string; company?: string; description?: string } = {};
+  const fromJsonLd = (): { found?: boolean; title?: string; company?: string; description?: string } => {
+    let ld: { found?: boolean; title?: string; company?: string; description?: string } = {};
     try {
       for (const script of Array.from(document.querySelectorAll('script[type="application/ld+json"]'))) {
         const data = JSON.parse(script.textContent || 'null');
         const items: unknown[] = Array.isArray(data) ? data : data?.['@graph'] ?? [data];
         for (const item of items) {
           const it = item as Record<string, any>;
-          if (it && it['@type'] === 'JobPosting') {
+          const types: unknown[] = it ? [].concat(it['@type']) : [];
+          if (types.includes('JobPosting')) {
             const doc = new DOMParser().parseFromString(String(it.description ?? ''), 'text/html');
             doc.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
             doc.querySelectorAll('p, li, div, h1, h2, h3, h4, ul, ol').forEach((el) => el.append('\n'));
             doc.querySelectorAll('li').forEach((li) => li.prepend('- '));
             ld = {
+              found: true,
               title: it.title,
               company: typeof it.hiringOrganization === 'object' ? it.hiringOrganization?.name : it.hiringOrganization,
               description: (doc.body.textContent ?? '').replace(/\n\s*\n\s*\n+/g, '\n\n').trim(),
@@ -243,13 +250,32 @@ export async function extractJob(cfg: SelectorConfig): Promise<ExtractedJob> {
     return any;
   };
 
-  // ── 1b. Selection wins: read title/company only, don't touch the page ──────────
+  // Is this a job page? Allow-listed site + path, or schema.org JobPosting data.
+  const path = location.pathname;
+  const onJobSite = (cfg.jobSites ?? []).some((rule) => {
+    const hostOk = host === rule.host || host.endsWith(`.${rule.host}`);
+    if (!hostOk) return false;
+    try {
+      return !rule.path || new RegExp(rule.path, 'i').test(path);
+    } catch {
+      return false;
+    }
+  });
+  const isJobPage = onJobSite || !!fromJsonLd().found;
+
+  // ── 1b. Selection wins on every site: read title/company only, don't touch the page ──
   if (usedSelection) {
     const r = read();
-    return { url: location.href, site, title: r.title, company: r.company, description: selection, usedSelection: true };
+    return { url: location.href, site, title: r.title, company: r.company, description: selection, usedSelection: true, isJobPage };
   }
 
-  // ── 2. Automatic reading with "See more" + retry ───────────────────────────────
+  // ── 2. Not a job page: one passive read (kept for "Analyze this page anyway") ───────
+  if (!isJobPage) {
+    const r = read();
+    return { url: location.href, site, title: r.title, company: r.company, description: r.description, usedSelection: false, isJobPage };
+  }
+
+  // ── 3. Job page: automatic reading with "See more" + retry ─────────────────────────
   const deadline = Date.now() + cfg.retryMs;
   let r = read();
   for (;;) {
@@ -270,5 +296,6 @@ export async function extractJob(cfg: SelectorConfig): Promise<ExtractedJob> {
     company: r.company,
     description: r.description + experienceText() + keySkillsText(),
     usedSelection: false,
+    isJobPage,
   };
 }

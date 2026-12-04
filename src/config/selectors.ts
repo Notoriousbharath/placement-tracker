@@ -28,7 +28,45 @@ export interface SiteSelectors {
   experience?: string[];
 }
 
+/**
+ * A job site: pages on `host` (or any subdomain) whose path matches `path` (regex source,
+ * case-insensitive; omitted = every page) are auto-scored.
+ */
+export interface JobSiteRule {
+  host: string;
+  path?: string;
+}
+
+/**
+ * Sites whose pages are auto-scored when nothing is selected. Any other page is only
+ * auto-scored if it contains schema.org JobPosting data (most company career pages do).
+ * A text selection (> minSelectionLength) is analysed on every site regardless.
+ */
+export const JOB_SITES: JobSiteRule[] = [
+  { host: 'linkedin.com', path: String.raw`^/jobs(?:/|$)` }, // not the feed or profiles
+  { host: 'naukri.com', path: String.raw`/job-listings-` },
+  { host: 'indeed.com' },
+  { host: 'glassdoor.com' },
+  { host: 'glassdoor.co.in' },
+  { host: 'foundit.in' },
+  { host: 'instahyre.com' },
+  { host: 'wellfound.com' },
+  { host: 'cutshort.io' },
+  { host: 'hirist.tech' },
+  { host: 'iimjobs.com' },
+  { host: 'shine.com' },
+  { host: 'monster.com' },
+  { host: 'internshala.com' },
+  { host: 'lever.co' }, // jobs.lever.co
+  { host: 'greenhouse.io' }, // boards.greenhouse.io, job-boards.greenhouse.io
+  { host: 'myworkdayjobs.com' },
+  { host: 'smartrecruiters.com' },
+  { host: 'ashbyhq.com' },
+];
+
 export interface SelectorConfig {
+  /** See JOB_SITES. Passed into the injected script, so it must stay plain JSON. */
+  jobSites: JobSiteRule[];
   linkedin: SiteSelectors;
   naukri: SiteSelectors;
   generic: SiteSelectors;
@@ -45,6 +83,7 @@ export interface SelectorConfig {
 }
 
 export const SELECTORS: SelectorConfig = {
+  jobSites: JOB_SITES,
   linkedin: {
     title: [
       // Job opened in the right panel of /jobs/search or /jobs/collections (URL has currentJobId)
@@ -143,6 +182,7 @@ export const SELECTORS: SelectorConfig = {
       '[class*="jobDescription"]',
       '[class*="job-description" i]',
       '[id*="job-description" i]',
+      '[data-qa*="job-description" i]', // Lever
       '[class*="jobsearch-JobComponent-description"]',
       '[itemprop="description"]',
       '[class*="description" i]',

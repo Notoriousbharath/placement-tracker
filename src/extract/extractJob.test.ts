@@ -13,6 +13,7 @@ import {
 } from './__fixtures__/pages';
 import { extractJob, type ExtractedJob } from './extractJob';
 import { pickBest } from './pickBest';
+import { decide } from './decide';
 
 // Same config as production, with a short retry window so tests stay fast.
 const CFG: SelectorConfig = { ...SELECTORS, retryMs: 600, retryIntervalMs: 20 };
@@ -106,7 +107,7 @@ describe('LinkedIn — automatic reading', () => {
   });
 
   it('gives up after retryMs when there is no job on the page', async () => {
-    page('https://www.linkedin.com/feed/', '<main><p>Feed</p></main>', 'Feed | LinkedIn');
+    page('https://www.linkedin.com/jobs/search/?currentJobId=1', '<main><p>Loading…</p></main>', 'Jobs | LinkedIn');
     const t0 = Date.now();
     const r = await extractJob(CFG);
     expect(Date.now() - t0).toBeLessThan(CFG.retryMs + 400);
@@ -198,8 +199,119 @@ describe('Generic sites', () => {
     });
     document.head.appendChild(s);
     const r = await extractJob(CFG);
-    expect(r).toMatchObject({ title: 'React Developer', company: 'Initech' });
+    expect(r).toMatchObject({ title: 'React Developer', company: 'Initech', isJobPage: true });
     expect(r.description).toContain('- React and TypeScript');
+  });
+});
+
+describe('Job-page detection (JOB_SITES allowlist + JobPosting JSON-LD)', () => {
+  const SITE_JD = LONG_JD.repeat(2); // generic selectors need 300+ chars
+  const CHAT_PAGE =`<main><h1>New chat</h1><div class="description">${LONG_JD}</div><button>Show more</button></main>`;
+  const run = async (opts: { force?: boolean } = {}) => {
+    const job = await extractJob(CFG);
+    return { job, d: decide(job, { minDescriptionLength: CFG.minDescriptionLength, ...opts }) };
+  };
+
+  it('claude.ai is not analyzed: nothing clicked, no retry, popup asks', async () => {
+    page('https://claude.ai/chat/123', CHAT_PAGE, 'Claude');
+    let clicks = 0;
+    document.querySelector('button')!.addEventListener('click', () => clicks++);
+    const t0 = Date.now();
+    const { job, d } = await run();
+    expect(Date.now() - t0).toBeLessThan(200);
+    expect(job.isJobPage).toBe(false);
+    expect(clicks).toBe(0);
+    expect(d).toEqual({ phase: 'notjob' });
+  });
+
+  it('claude.ai with a selection is analyzed (selection works on every site)', async () => {
+    page('https://claude.ai/chat/123', CHAT_PAGE, 'Claude');
+    select(document.querySelector('.description')!);
+    const { job, d } = await run();
+    expect(job).toMatchObject({ usedSelection: true, isJobPage: false, description: LONG_JD.trim() });
+    expect(d).toEqual({ phase: 'result', text: LONG_JD.trim() });
+  });
+
+  it('"Analyze this page anyway" analyzes a non-job page', async () => {
+    page('https://claude.ai/chat/123', CHAT_PAGE, 'Claude');
+    const { d } = await run({ force: true });
+    expect(d.phase).toBe('result');
+  });
+
+  it.each([
+    'https://www.linkedin.com/feed/',
+    'https://www.linkedin.com/in/someone/',
+    'https://www.linkedin.com/jobsearch-tips/', // not /jobs/
+    'https://www.naukri.com/',
+    'https://www.naukri.com/mnjuser/homepage',
+    'https://notindeed.com/viewjob', // not a subdomain of indeed.com
+  ])('%s is not a job page', async (url) => {
+    page(url, `<main><article>${LONG_JD}</article></main>`);
+    const { job, d } = await run();
+    expect(job.isJobPage).toBe(false);
+    expect(d).toEqual({ phase: 'notjob' });
+  });
+
+  it.each([
+    ['LinkedIn jobs search', 'https://www.linkedin.com/jobs/search/?currentJobId=4012345678', LINKEDIN_SEARCH_PANEL],
+    ['LinkedIn job view', 'https://www.linkedin.com/jobs/view/4012345678/', LINKEDIN_VIEW_TRUNCATED],
+    ['Naukri job listing', 'https://www.naukri.com/job-listings-java-developer-acme-bengaluru-3-to-5-years-011224000123', NAUKRI_PAGE],
+    ['Indeed', 'https://in.indeed.com/viewjob?jk=abc123', `<h1>Java Developer</h1><div id="jobDescriptionText">${SITE_JD}</div>`],
+    ['Glassdoor', 'https://www.glassdoor.co.in/job-listing/java-developer-acme-JV_IC123.htm', `<h1>Java Developer</h1><div class="JobDetails_jobDescription__abc">${SITE_JD}</div>`],
+    ['Glassdoor .com', 'https://www.glassdoor.com/job-listing/x.htm', `<div class="jobDescriptionContent">${SITE_JD}</div>`],
+    ['Greenhouse', 'https://job-boards.greenhouse.io/acme/jobs/123', `<h1>Java Developer</h1><div class="job__description">${SITE_JD}</div>`],
+    ['Lever', 'https://jobs.lever.co/acme/abc-123', `<h2>Java Developer</h2><div class="section page-centered" data-qa="job-description">${SITE_JD}</div>`],
+  ])('%s is analyzed', async (_name, url, html) => {
+    page(url, html as string);
+    const { job, d } = await run();
+    expect(job.isJobPage).toBe(true);
+    expect(d.phase).toBe('result');
+  });
+
+  it('a company career page with JobPosting JSON-LD is analyzed', async () => {
+    page('https://careers.acme-corp.com/openings/backend-engineer', `<h1>Backend Engineer</h1><div class="job-body">${LONG_JD}</div>`);
+    const s = document.createElement('script');
+    s.type = 'application/ld+json';
+    s.textContent = JSON.stringify([
+      { '@context': 'https://schema.org', '@type': 'Organization', name: 'Acme' },
+      { '@context': 'https://schema.org', '@type': ['JobPosting'], title: 'Backend Engineer', hiringOrganization: { name: 'Acme' }, description: LONG_JD },
+    ]);
+    document.head.appendChild(s);
+    const { job, d } = await run();
+    expect(job).toMatchObject({ isJobPage: true, title: 'Backend Engineer', company: 'Acme' });
+    expect(d.phase).toBe('result');
+  });
+
+  it('a career page without JobPosting data is not a job page', async () => {
+    page('https://careers.acme-corp.com/openings/backend-engineer', `<h1>Backend Engineer</h1><div class="job-body">${LONG_JD}</div>`);
+    const s = document.createElement('script');
+    s.type = 'application/ld+json';
+    s.textContent = JSON.stringify({ '@type': 'Organization', name: 'Acme' });
+    document.head.appendChild(s);
+    expect((await run()).job.isJobPage).toBe(false);
+  });
+});
+
+describe('decide (popup)', () => {
+  const base: ExtractedJob = { url: 'https://x.com/', site: 'generic', title: '', company: '', description: LONG_JD, usedSelection: false, isJobPage: true };
+  const min = CFG.minDescriptionLength;
+
+  it('job page with a description → result; with too little text → paste', () => {
+    expect(decide(base, { minDescriptionLength: min }).phase).toBe('result');
+    expect(decide({ ...base, description: 'short' }, { minDescriptionLength: min }).phase).toBe('paste');
+  });
+
+  it('not a job page → notjob; forced with too little text → paste', () => {
+    expect(decide({ ...base, isJobPage: false }, { minDescriptionLength: min })).toEqual({ phase: 'notjob' });
+    expect(decide({ ...base, isJobPage: false, description: 'x' }, { minDescriptionLength: min, force: true }).phase).toBe('paste');
+  });
+
+  it('a selection is analyzed on non-job pages', () => {
+    expect(decide({ ...base, isJobPage: false, usedSelection: true }, { minDescriptionLength: min }).phase).toBe('result');
+  });
+
+  it('unreadable tab → paste with the error', () => {
+    expect(decide(undefined, { minDescriptionLength: min, error: 'Nope.' })).toEqual({ phase: 'paste', notice: 'Nope.' });
   });
 });
 
@@ -211,7 +323,17 @@ describe('pickBest (multiple frames)', () => {
     company: '',
     description: '',
     usedSelection: false,
+    isJobPage: true,
     ...over,
+  });
+
+  it('the posting counts as a job page if any frame is one', () => {
+    const r = pickBest([
+      { main: true, job: job({ url: 'https://careers.example.com/', isJobPage: false, description: 'short' }) },
+      { main: false, job: job({ url: 'https://boards.greenhouse.io/x/jobs/1', description: JD_TEXT }) },
+    ]);
+    expect(r?.isJobPage).toBe(true);
+    expect(pickBest([{ main: true, job: job({ isJobPage: false }) }])?.isJobPage).toBe(false);
   });
 
   it('prefers the frame with the longest description, filling title/company from the top frame', () => {
