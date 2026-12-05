@@ -35,6 +35,8 @@ export interface Profile {
   years: number;
   /** Skill ids the user has (dictionary ids and custom ids). */
   skills: string[];
+  /** Job Safety Check on/off (default on when missing). */
+  safetyCheck?: boolean;
 }
 
 export type Importance = 'required' | 'preferred';

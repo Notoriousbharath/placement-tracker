@@ -19,9 +19,10 @@ export { VERDICT_LABEL, verdictFor, hasExperienceGap } from './score';
 export { rankLearnNext, type LearnRank, type MissingSkillRef } from './learn';
 export { buildDictionary } from './match';
 export { parseExperience } from './experience';
+export * from './safety';
 
 /** Bump when matching logic changes so saved jobs get re-scored automatically. */
-export const ENGINE_VERSION = 2;
+export const ENGINE_VERSION = 3;
 
 /**
  * Analyse a job description against the user's profile. Pure function: no chrome APIs,

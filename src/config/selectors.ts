@@ -26,6 +26,14 @@ export interface SiteSelectors {
    * Appended to the text as "Experience: …" so the engine can read it.
    */
   experience?: string[];
+  /**
+   * Job Safety Check: the area around the job header (first match wins). Short lines in it
+   * that match `pageInfoText` (posted age, applicants, "Reposted", expiry banners) are passed
+   * to the safety check. If none matches, a few levels above the description are used.
+   */
+  metaScope?: string[];
+  /** Elements (inside metaScope) whose text is page info, e.g. "Over 100 applicants". */
+  pageInfo?: string[];
 }
 
 /**
@@ -80,6 +88,9 @@ export interface SelectorConfig {
   retryIntervalMs: number;
   /** Text (regex source) of buttons near the description that expand it, e.g. "…see more". */
   seeMoreText: string;
+  /** Lines (regex source) kept as page info for the Job Safety Check. */
+  pageInfoText: string;
+  pageInfoMaxLines: number;
 }
 
 export const SELECTORS: SelectorConfig = {
@@ -136,6 +147,25 @@ export const SELECTORS: SelectorConfig = {
     descriptionHeadings: ['About the job', 'Job description', 'About this job'],
     companyLinks: ['a[href*="linkedin.com/company/"]', 'a[href^="/company/"]'],
     titleSuffixes: [String.raw`\s*[|·–-]\s*LinkedIn\s*$`],
+    metaScope: [
+      '.jobs-search__job-details--container',
+      '.job-view-layout',
+      '.jobs-details',
+      '.job-details-jobs-unified-top-card__container--two-pane',
+      '.top-card-layout',
+    ],
+    pageInfo: [
+      '.job-details-jobs-unified-top-card__primary-description-container',
+      '.job-details-jobs-unified-top-card__tertiary-description-container',
+      '.jobs-unified-top-card__subtitle-primary-grouping',
+      '.jobs-unified-top-card__posted-date',
+      '.jobs-unified-top-card__applicant-count',
+      '.posted-time-ago__text',
+      '.num-applicants__caption',
+      '.jobs-details-top-card__apply-error',
+      '.artdeco-inline-feedback__message',
+      '.closed-job',
+    ],
   },
   naukri: {
     title: ['h1[class*="jd-header-title"]', '[class*="jd-header-title"]', '[class*="jd-header"] h1', 'h1'],
@@ -168,6 +198,8 @@ export const SELECTORS: SelectorConfig = {
     descriptionHeadings: ['Job description', 'Job Description'],
     companyLinks: ['a[href*="-jobs-careers-"]'],
     titleSuffixes: [String.raw`\s*[|–-]\s*Naukri(?:\.com)?\s*$`],
+    metaScope: ['[class*="jd-header"]', '[class*="job-header"]', '#job_header'],
+    pageInfo: ['[class*="jhc__stat"]', '[class*="jd-stats"]', '[class*="expired" i]'],
   },
   generic: {
     title: ['[class*="job-title" i]', '[class*="jobTitle"]', '[data-testid*="job-title" i]', '#jobTitle', 'h1'],
@@ -190,10 +222,14 @@ export const SELECTORS: SelectorConfig = {
       'main',
     ],
     descriptionHeadings: ['Job description', 'About the job', 'About the role', 'Job details'],
+    metaScope: ['[class*="jobsearch-ViewJobLayout"]', '[class*="JobDetails_jobDetailsContainer"]', '[class*="job-header" i]'],
+    pageInfo: ['[class*="posted" i]', '[data-testid*="posted" i]', '[class*="applicant" i]', '[class*="expired" i]'],
   },
   minSelectionLength: 150,
   minDescriptionLength: 120,
   retryMs: 3000,
   retryIntervalMs: 250,
+  pageInfoText: String.raw`\b(?:ago|applicants?|applications|clicked\s+apply|reposted|posted|expired|no\s+longer|accepting|closed|openings?|just\s+now)\b`,
+  pageInfoMaxLines: 12,
   seeMoreText: String.raw`^(?:…|\.\.\.)?\s*(?:see|show|read|view)\s+(?:more|full\s+description)\s*$`,
 };

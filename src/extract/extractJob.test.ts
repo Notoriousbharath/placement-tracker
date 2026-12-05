@@ -9,11 +9,14 @@ import {
   LINKEDIN_SEARCH_PANEL,
   LINKEDIN_UNKNOWN_CLASSES,
   LINKEDIN_VIEW_TRUNCATED,
+  LINKEDIN_EXPIRED,
+  LINKEDIN_REPOSTED_OLD,
   NAUKRI_PAGE,
 } from './__fixtures__/pages';
 import { extractJob, type ExtractedJob } from './extractJob';
 import { pickBest } from './pickBest';
 import { decide } from './decide';
+import { checkSafety, freshnessLine } from '../engine/safety';
 
 // Same config as production, with a short retry window so tests stay fast.
 const CFG: SelectorConfig = { ...SELECTORS, retryMs: 600, retryIntervalMs: 20 };
@@ -287,7 +290,7 @@ describe('Job-page detection (JOB_SITES allowlist + JobPosting JSON-LD)', () => 
 });
 
 describe('decide (popup)', () => {
-  const base: ExtractedJob = { url: 'https://x.com/', site: 'generic', title: '', company: '', description: LONG_JD, usedSelection: false, isJobPage: true };
+  const base: ExtractedJob = { url: 'https://x.com/', site: 'generic', title: '', company: '', description: LONG_JD, usedSelection: false, isJobPage: true, pageInfo: '' };
   const min = CFG.minDescriptionLength;
 
   it('job page with a description → result; with too little text → paste', () => {
@@ -318,6 +321,7 @@ describe('pickBest (multiple frames)', () => {
     description: '',
     usedSelection: false,
     isJobPage: true,
+    pageInfo: '',
     ...over,
   });
 
@@ -349,5 +353,69 @@ describe('pickBest (multiple frames)', () => {
 
   it('ignores frames that returned nothing', () => {
     expect(pickBest([{ main: false, job: null }])).toBeUndefined();
+  });
+});
+
+describe('Job Safety Check — page info', () => {
+  const NOW = Date.parse('2026-12-05T10:00:00Z');
+  const safety = (job: ExtractedJob) =>
+    checkSafety({ text: job.description, title: job.title, company: job.company, pageInfo: job.pageInfo, skillsFound: 8, now: NOW });
+
+  it('old reposted LinkedIn job: reads the right panel only (not the left list)', async () => {
+    page('https://www.linkedin.com/jobs/search/?currentJobId=4012345678', LINKEDIN_REPOSTED_OLD, 'Backend Engineer | Acme Software | LinkedIn');
+    const job = await extractJob(CFG);
+    expect(job.pageInfo).toBe('Pune, Maharashtra · Reposted 2 months ago · Over 100 applicants');
+    const r = safety(job);
+    expect(freshnessLine(r.freshness)).toBe('🕒 Posted 2 months ago · Over 100 applicants · Reposted');
+    expect(r.freshness.label).toBe('ghost');
+    // The fixture JD is under 400 characters, so "short" is flagged too.
+    expect(r.flags.map((f) => f.id)).toEqual(['short', 'old-post', 'reposted']);
+    expect(r.level).toBe('high');
+  });
+
+  it('expired LinkedIn page: "No longer accepting applications"', async () => {
+    page('https://www.linkedin.com/jobs/view/4012345678/', LINKEDIN_EXPIRED, 'Frontend Developer | Initech | LinkedIn');
+    const job = await extractJob(CFG);
+    expect(job.pageInfo).toContain('No longer accepting applications');
+    expect(job.pageInfo).toContain('3 weeks ago · 150 applicants');
+    const r = safety(job);
+    expect(r.flags.map((f) => f.id)).toEqual(['expired', 'short']);
+    expect(r.freshness).toMatchObject({ ageDays: 21, applicants: 150, label: 'ageing' });
+  });
+
+  it('a selection is still used as-is (nothing clicked); page info is read passively', async () => {
+    page('https://www.linkedin.com/jobs/view/4012345678/', LINKEDIN_EXPIRED, 'Frontend Developer | Initech | LinkedIn');
+    let clicks = 0;
+    document.addEventListener('click', () => clicks++, true);
+    const p = document.createElement('p');
+    p.textContent = LONG_JD;
+    document.body.appendChild(p);
+    select(p);
+    const job = await extractJob(CFG);
+    expect(job).toMatchObject({ usedSelection: true, description: LONG_JD.trim() });
+    expect(job.pageInfo).toContain('No longer accepting applications');
+    expect(clicks).toBe(0);
+    expect(window.getSelection()!.toString().trim()).toBe(LONG_JD.trim());
+  });
+
+  it('JSON-LD datePosted / validThrough are passed on', async () => {
+    page('https://careers.acme-corp.com/openings/1', `<h1>Backend Engineer</h1>`);
+    const s = document.createElement('script');
+    s.type = 'application/ld+json';
+    s.textContent = JSON.stringify({
+      '@type': 'JobPosting', title: 'Backend Engineer', hiringOrganization: { name: 'Acme' }, description: LONG_JD,
+      datePosted: '2026-11-28T09:00:00Z', validThrough: '2027-01-31',
+    });
+    document.head.appendChild(s);
+    const job = await extractJob(CFG);
+    expect(job.pageInfo).toBe('Date posted: 2026-11-28\nValid through: 2027-01-31');
+    expect(safety(job).freshness).toMatchObject({ ageDays: 7, label: 'fresh' });
+  });
+
+  it('non-job pages and selections on them get no page info', async () => {
+    page('https://claude.ai/chat/1', `<main><p>Reposted 2 months ago · Over 100 applicants</p><p id="t">${LONG_JD}</p></main>`);
+    expect((await extractJob(CFG)).pageInfo).toBe('');
+    select(document.getElementById('t')!);
+    expect((await extractJob(CFG)).pageInfo).toBe('');
   });
 });

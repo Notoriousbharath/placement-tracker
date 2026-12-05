@@ -1,4 +1,5 @@
 import type { MissingSkillRef } from '../engine/learn';
+import type { FreshnessLabel, RiskLevel } from '../engine/safety';
 import type { AnalysisWarning, Verdict } from '../engine/types';
 
 export const JOB_STATUSES = ['Saved', 'Applied', 'Interview', 'Offer', 'Rejected'] as const;
@@ -25,5 +26,20 @@ export interface SavedJob {
   experienceText: string | null;
   /** Experience-gap / seniority warnings from the last analysis. */
   warnings?: AnalysisWarning[];
+  /** Page lines near the job header (posted age, applicants, "Reposted", expiry), for the safety check. */
+  pageInfo?: string;
+  /** Repost tracker: when this job (or a near-identical listing) was first seen. */
+  repostFirstSeen?: number | null;
+  /** Job Safety Check snapshot (not part of the match %). */
+  safety?: SafetySnapshot;
   engineVersion: number;
+}
+
+export interface SafetySnapshot {
+  level: RiskLevel;
+  /** One-line reasons. */
+  flags: string[];
+  freshness: FreshnessLabel;
+  /** e.g. "Posted 1 month ago · Over 100 applicants · Reposted" */
+  freshnessText: string;
 }

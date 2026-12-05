@@ -3,6 +3,7 @@ import { ENGINE_VERSION } from '../engine';
 import type { CustomSkill, Profile } from '../engine/types';
 import { DEFAULT_PROFILE } from './defaults';
 import { rescoreJobs } from './jobs';
+import type { SeenRecord } from './seen';
 import type { SavedJob } from './types';
 
 export interface AppData {
@@ -26,6 +27,17 @@ export async function loadAll(): Promise<AppData> {
 }
 
 export const saveJobs = (jobs: SavedJob[]) => chrome.storage.local.set({ jobs });
+
+/** Repost tracker records (see seen.ts). */
+export async function loadSeen(): Promise<SeenRecord[]> {
+  const raw = await chrome.storage.local.get('seen');
+  return (raw.seen as SeenRecord[] | undefined) ?? [];
+}
+
+export const saveSeen = (seen: SeenRecord[]) => chrome.storage.local.set({ seen });
+
+/** Job Safety Check is on unless the user turned it off. */
+export const safetyEnabled = (p: Profile) => p.safetyCheck !== false;
 
 export const saveCustomSkills = (customSkills: CustomSkill[]) => chrome.storage.local.set({ customSkills });
 

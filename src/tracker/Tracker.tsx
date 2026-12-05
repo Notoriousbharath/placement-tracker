@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { btn } from '../components/ui';
 import { jobsToCsv } from '../storage/jobs';
-import { loadAll, onDataChanged, saveJobs, type AppData } from '../storage/storage';
+import { loadAll, onDataChanged, safetyEnabled, saveJobs, type AppData } from '../storage/storage';
 import type { SavedJob } from '../storage/types';
 import { downloadText } from './csv';
 import JobsTable from './JobsTable';
@@ -68,7 +68,7 @@ export default function Tracker() {
           <StatCards jobs={data.jobs} />
           <div className="mt-6 grid gap-6 lg:grid-cols-3">
             <div className="lg:col-span-2">
-              <JobsTable jobs={data.jobs} onChange={updateJobs} />
+              <JobsTable jobs={data.jobs} onChange={updateJobs} showSafety={safetyEnabled(data.profile)} />
             </div>
             <LearnNext jobs={data.jobs} />
           </div>

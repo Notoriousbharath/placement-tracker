@@ -74,6 +74,26 @@ Skill detection (`src/engine/`):
 | Required vs preferred | Headings like "Nice to have", "Preferred", "Good to have", "Bonus", and phrases like "…is a plus" mark skills as preferred |
 | Unknown tech | Terms like "Apache Camel", "Keycloak", "Liquibase", "Log4j" that aren't in the dictionary are listed under **Other tech mentioned** |
 
+## Job Safety Check
+
+A separate panel in the popup flags **possible** red flags and ghost-job risk. It never changes the match %, and it can be turned off under **My profile → Job Safety Check**. It's rule-based and runs locally: no AI, no network.
+
+- **Badge:** ✅ No red flags · ⚠️ N possible red flags (1–2) · 🚩 High risk (3+ flags, or any fee/deposit request)
+- **Freshness line:** e.g. `🕒 Posted 1 month ago · Over 100 applicants · Reposted`, labelled **Fresh** (≤ 14 days), **Ageing** (15–45 days or 100+ applicants) or **Possible ghost job** (> 45 days, reposted, or talent-pool wording)
+
+| Check | Examples |
+|---|---|
+| Scam language | registration / training / security fee or deposit, "pay to apply", "no interview", "100% job guarantee", "earn ₹3000 per day", "limited seats", MLM / "refer and earn" |
+| Off-platform contact | WhatsApp / Telegram numbers or links, gmail / yahoo / outlook / hotmail / rediffmail addresses |
+| Misleading salary | fresher or 0–1 yr roles above 15 LPA, ranges where max > 4× min, "unlimited earning", big round salary with almost no details (INR LPA / lakh / ₹ per month, USD) |
+| Expired | "No longer accepting applications", "job has expired", "no longer available", a past JSON-LD `validThrough` |
+| Low quality | under 400 characters, no skills detected, no company name, lots of CAPS or "!!!", heavy urgency wording |
+| Ghost job / repost | posted > 45 days ago, "Reposted", talent-pool wording ("future opportunities", "always hiring"…) |
+
+**Repost tracking:** each analysed job leaves a small "seen" record in `chrome.storage.local`. A record holds the URL / job id, the company, a normalised title, a fingerprint of the JD, the first-seen date and the posted age. Up to 2000 records are kept, and the oldest are removed first. If the same company, a similar title and a similar JD show up again under a different job id, or with a newer posted date, the panel says **"Possibly reposted — you first saw this on <date>"**.
+
+Patterns and thresholds are in [`src/engine/safety.ts`](src/engine/safety.ts). The page selectors for posted age, applicants and expiry banners are `metaScope` / `pageInfo` in [`src/config/selectors.ts`](src/config/selectors.ts). The tracker table shows the safety badge, and the CSV has **Safety** and **Freshness** columns.
+
 ## Customising
 
 - **Site selectors:** all DOM selectors are in [`src/config/selectors.ts`](src/config/selectors.ts). If LinkedIn or Naukri change their markup, update the lists there (first match wins). When no selector matches, the extractor falls back to methods that don't depend on class names:

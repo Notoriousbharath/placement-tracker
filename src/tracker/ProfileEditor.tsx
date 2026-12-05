@@ -20,6 +20,7 @@ const CATEGORY_ORDER: Category[] = [
 export default function ProfileEditor({ data, onSaved }: { data: AppData; onSaved: (d: AppData) => void }) {
   const [years, setYears] = useState(String(data.profile.years));
   const [skills, setSkills] = useState(() => new Set(data.profile.skills));
+  const [safetyOn, setSafetyOn] = useState(data.profile.safetyCheck !== false);
   const [custom, setCustom] = useState<CustomSkill[]>(data.customSkills);
   const [query, setQuery] = useState('');
   const [newName, setNewName] = useState('');
@@ -49,6 +50,7 @@ export default function ProfileEditor({ data, onSaved }: { data: AppData; onSave
 
   const dirty =
     String(data.profile.years) !== years ||
+    (data.profile.safetyCheck !== false) !== safetyOn ||
     JSON.stringify([...data.profile.skills].sort()) !== JSON.stringify([...skills].sort()) ||
     JSON.stringify(data.customSkills) !== JSON.stringify(custom);
 
@@ -79,7 +81,7 @@ export default function ProfileEditor({ data, onSaved }: { data: AppData; onSave
     if (!yearsValid) return;
     setSaving(true);
     const validIds = new Set([...SKILLS.map((s) => s.id), ...custom.map((c) => c.id)]);
-    const profile: Profile = { years: yearsNum, skills: [...skills].filter((s) => validIds.has(s)) };
+    const profile: Profile = { years: yearsNum, skills: [...skills].filter((s) => validIds.has(s)), safetyCheck: safetyOn };
     const jobs = await saveProfile(profile, custom);
     onSaved({ profile, customSkills: custom, jobs });
     setSaving(false);
@@ -103,6 +105,13 @@ export default function ProfileEditor({ data, onSaved }: { data: AppData; onSave
           />
         </label>
         <span className="text-sm text-slate-500">{skills.size} skills selected</span>
+        <label
+          className="flex cursor-pointer items-center gap-2 text-sm font-medium"
+          title="Flags possible scam wording, off-platform contact, misleading salary, expired and ghost / reposted jobs. Rule-based, runs locally."
+        >
+          <input type="checkbox" checked={safetyOn} onChange={(e) => setSafetyOn(e.target.checked)} />
+          Job Safety Check
+        </label>
         <div className="ml-auto flex items-center gap-2">
           {msg && <span className="text-sm text-emerald-600 dark:text-emerald-400">{msg}</span>}
           <button

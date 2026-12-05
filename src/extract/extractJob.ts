@@ -9,6 +9,12 @@ export interface ExtractedJob {
   usedSelection: boolean;
   /** On a JOB_SITES page, or the page has schema.org JobPosting data. */
   isJobPage: boolean;
+  /**
+   * Short lines from the job header area (posted age, applicants, "Reposted", expiry
+   * banners) for the Job Safety Check. Read passively — nothing is clicked. Empty on
+   * non-job pages.
+   */
+  pageInfo: string;
 }
 
 /**
@@ -146,8 +152,9 @@ export async function extractJob(cfg: SelectorConfig): Promise<ExtractedJob> {
   };
 
   // Structured data (schema.org JobPosting) — present on many career sites.
-  const fromJsonLd = (): { found?: boolean; title?: string; company?: string; description?: string } => {
-    let ld: { found?: boolean; title?: string; company?: string; description?: string } = {};
+  type Ld = { found?: boolean; title?: string; company?: string; description?: string; datePosted?: string; validThrough?: string };
+  const fromJsonLd = (): Ld => {
+    let ld: Ld = {};
     try {
       for (const script of Array.from(document.querySelectorAll('script[type="application/ld+json"]'))) {
         const data = JSON.parse(script.textContent || 'null');
@@ -165,6 +172,8 @@ export async function extractJob(cfg: SelectorConfig): Promise<ExtractedJob> {
               title: it.title,
               company: typeof it.hiringOrganization === 'object' ? it.hiringOrganization?.name : it.hiringOrganization,
               description: (doc.body.textContent ?? '').replace(/\n\s*\n\s*\n+/g, '\n\n').trim(),
+              datePosted: typeof it.datePosted === 'string' ? it.datePosted.slice(0, 10) : undefined,
+              validThrough: typeof it.validThrough === 'string' ? it.validThrough.slice(0, 10) : undefined,
             };
           }
         }
@@ -220,6 +229,37 @@ export async function extractJob(cfg: SelectorConfig): Promise<ExtractedJob> {
     return { title, company, description, descEl };
   };
 
+  // Job Safety Check: short header lines (posted age, applicants, "Reposted", expiry).
+  // Read-only: never clicks, so a text selection is left untouched.
+  const pageInfoOf = (descEl: Element | null, descText: string): string => {
+    const lines: string[] = [];
+    const keep = new RegExp(cfg.pageInfoText, 'i');
+    const push = (raw: string) => {
+      for (const part of raw.split('\n')) {
+        const l = part.replace(/\s+/g, ' ').trim();
+        if (!l || l.length > 200 || !keep.test(l) || lines.includes(l) || descText.includes(l)) continue;
+        if (lines.length < cfg.pageInfoMaxLines) lines.push(l);
+      }
+    };
+    let root: Element | null = null;
+    for (const q of s.metaScope ?? []) {
+      root = query(q)[0] ?? null;
+      if (root) break;
+    }
+    if (!root && descEl) {
+      root = descEl;
+      for (let i = 0; i < 6 && root.parentElement && root.parentElement !== document.body; i++) root = root.parentElement;
+    }
+    if (root) {
+      for (const q of s.pageInfo ?? []) for (const el of Array.from(root.querySelectorAll(q))) push(textOf(el));
+      push(textOf(root));
+    }
+    const ld = fromJsonLd();
+    if (ld.datePosted) lines.push(`Date posted: ${ld.datePosted}`);
+    if (ld.validThrough) lines.push(`Valid through: ${ld.validThrough}`);
+    return lines.join('\n');
+  };
+
   // Click "See more" buttons (each at most once). Returns true if something was clicked.
   const clicked = new WeakSet<Element>();
   const clickSeeMore = (descEl: Element | null): boolean => {
@@ -266,12 +306,13 @@ export async function extractJob(cfg: SelectorConfig): Promise<ExtractedJob> {
   // ── 1b. Selection wins on every site: read title/company only, don't touch the page ──
   if (usedSelection) {
     const r = read();
-    return { url: location.href, site, title: r.title, company: r.company, description: selection, usedSelection: true, isJobPage };
+    const pageInfo = isJobPage ? pageInfoOf(r.descEl, r.description) : '';
+    return { url: location.href, site, title: r.title, company: r.company, description: selection, usedSelection: true, isJobPage, pageInfo };
   }
 
   // ── 2. Not a job page: don't read the page content ───────────────────────────────────
   if (!isJobPage) {
-    return { url: location.href, site, title: '', company: '', description: '', usedSelection: false, isJobPage };
+    return { url: location.href, site, title: '', company: '', description: '', usedSelection: false, isJobPage, pageInfo: '' };
   }
 
   // ── 3. Job page: automatic reading with "See more" + retry ─────────────────────────
@@ -296,5 +337,6 @@ export async function extractJob(cfg: SelectorConfig): Promise<ExtractedJob> {
     description: r.description + experienceText() + keySkillsText(),
     usedSelection: false,
     isJobPage,
+    pageInfo: pageInfoOf(r.descEl, r.description),
   };
 }

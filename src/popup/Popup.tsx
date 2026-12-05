@@ -1,12 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { SELECTORS } from '../config/selectors';
-import { analyzeJob, type CustomSkill, type Profile, type Requirement } from '../engine';
+import {
+  analyzeJob,
+  FRESHNESS_LABEL,
+  freshnessLine,
+  parseFreshness,
+  type CustomSkill,
+  type Profile,
+  type Requirement,
+  type SafetyResult,
+} from '../engine';
 import { extractJob, type ExtractedJob } from '../extract/extractJob';
 import { pickBest } from '../extract/pickBest';
 import { decide } from '../extract/decide';
-import { Chip, ScoreRing, Section, StatusSelect, VerdictBadge, btn } from '../components/ui';
-import { canonicalUrl, newId, upsertJob } from '../storage/jobs';
-import { customId, loadAll, saveJobs, saveProfile, type AppData } from '../storage/storage';
+import { Chip, FRESHNESS_TONE, SafetyBadge, ScoreRing, Section, StatusSelect, VerdictBadge, btn } from '../components/ui';
+import { canonicalUrl, newId, safetyFor, upsertJob } from '../storage/jobs';
+import { findRepost, makeSeenRecord, upsertSeen } from '../storage/seen';
+import { customId, loadAll, loadSeen, safetyEnabled, saveJobs, saveProfile, saveSeen, type AppData } from '../storage/storage';
 import type { JobStatus } from '../storage/types';
 
 type Phase = 'loading' | 'result' | 'paste' | 'notjob';
@@ -53,12 +63,25 @@ export default function Popup() {
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
   const [openTech, setOpenTech] = useState<string | null>(null);
   const page = useRef<{ job?: ExtractedJob; error?: string }>({});
+  const [pageInfo, setPageInfo] = useState('');
+  const [repostFirstSeen, setRepostFirstSeen] = useState<number | null>(null);
 
   function show() {
     const d = decide(page.current.job, { minDescriptionLength: SELECTORS.minDescriptionLength, error: page.current.error });
     if (d.phase === 'result') setText(d.text);
     if (d.phase === 'paste') setNotice(d.notice);
     setPhase(d.phase);
+    return d;
+  }
+
+  /** Repost tracking: compare with earlier views, then record this one. */
+  async function trackSeen(job: ExtractedJob, text: string) {
+    if (!/^https?:/i.test(job.url)) return;
+    const f = parseFreshness(job.pageInfo);
+    const cur = makeSeenRecord({ url: job.url, title: job.title, company: job.company, text, ...f });
+    const seen = await loadSeen();
+    setRepostFirstSeen(findRepost(seen, cur));
+    await saveSeen(upsertSeen(seen, cur));
   }
 
   useEffect(() => {
@@ -72,8 +95,12 @@ export default function Popup() {
         setTitle(read.job.title);
         setCompany(read.job.company);
         setUsedSelection(read.job.usedSelection);
+        setPageInfo(read.job.pageInfo ?? '');
       }
-      show();
+      const d = show();
+      if (d.phase === 'result' && read.job && safetyEnabled(appData.profile)) {
+        trackSeen(read.job, d.text).catch(() => {});
+      }
     })();
   }, []);
 
@@ -93,6 +120,14 @@ export default function Popup() {
     [data, text, title, company],
   );
 
+  const safety = useMemo<SafetyResult | null>(
+    () =>
+      data && analysis && safetyEnabled(data.profile)
+        ? safetyFor({ description: text, title, company, pageInfo, repostFirstSeen }, analysis)
+        : null,
+    [data, analysis, text, title, company, pageInfo, repostFirstSeen],
+  );
+
   async function addCustom(term: string, iHaveIt: boolean) {
     if (!data) return;
     const id = customId(term);
@@ -109,7 +144,7 @@ export default function Popup() {
 
   async function save() {
     if (!data || !analysis) return;
-    const res = upsertJob(data.jobs, { url: saveUrl, title, company, description: text, status }, analysis);
+    const res = upsertJob(data.jobs, { url: saveUrl, title, company, description: text, status, pageInfo, repostFirstSeen }, analysis);
     await saveJobs(res.jobs);
     setData({ ...data, jobs: res.jobs });
     setSaveMsg(res.updated ? 'Updated in tracker ✓' : 'Saved to tracker ✓');
@@ -237,6 +272,8 @@ export default function Popup() {
             </p>
           )}
 
+          {safety && <SafetyPanel safety={safety} />}
+
           <ChipGroup title="I have" reqs={analysis.have} tone="green" />
           <ChipGroup title="Partial" reqs={analysis.partial} tone="yellow" />
           <ChipGroup title="Missing — required" reqs={analysis.missingRequired} tone="red" />
@@ -310,6 +347,34 @@ export default function Popup() {
         </div>
       )}
     </div>
+  );
+}
+
+/** Job Safety Check — shown separately; it never changes the match %. */
+function SafetyPanel({ safety }: { safety: SafetyResult }) {
+  const { level, flags, freshness } = safety;
+  return (
+    <section className="mt-3 rounded-lg border border-slate-200 p-2.5 dark:border-slate-700" aria-label="Job Safety Check">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Job Safety Check</h3>
+        <SafetyBadge level={level} count={flags.length} />
+      </div>
+      {flags.length > 0 && (
+        <ul className="mt-1.5 space-y-1 text-xs text-slate-700 dark:text-slate-300">
+          {flags.map((f) => (
+            <li key={f.id} className="flex gap-1.5">
+              <span aria-hidden>{f.category === 'fee' ? '🚩' : '⚠️'}</span>
+              <span>{f.message}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400">
+        <span>{freshnessLine(freshness)}</span>
+        <Chip tone={FRESHNESS_TONE[freshness.label]}>{FRESHNESS_LABEL[freshness.label]}</Chip>
+      </div>
+      <p className="mt-1 text-[11px] text-slate-400">Rule-based hints, not a verdict. Not part of the match %.</p>
+    </section>
   );
 }
 

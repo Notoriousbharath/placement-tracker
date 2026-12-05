@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { VERDICT_LABEL, type Verdict } from '../engine';
+import { safetyBadge, VERDICT_LABEL, type FreshnessLabel, type RiskLevel, type Verdict } from '../engine';
 import { JOB_STATUSES, type JobStatus } from '../storage/types';
 
 export const VERDICT_STYLE: Record<Verdict, { stroke: string; text: string; badge: string }> = {
@@ -137,6 +137,18 @@ export function Section({ title, count, children }: { title: string; count?: num
       </h3>
       {children}
     </section>
+  );
+}
+
+export const RISK_TONE: Record<RiskLevel, ChipTone> = { ok: 'green', caution: 'amber', high: 'red' };
+export const FRESHNESS_TONE: Record<FreshnessLabel, ChipTone> = { fresh: 'green', ageing: 'amber', ghost: 'red', unknown: 'grey' };
+
+/** "✅ No red flags" / "⚠️ 2 possible red flags" / "🚩 High risk (4)" */
+export function SafetyBadge({ level, count, title }: { level: RiskLevel; count: number; title?: string }) {
+  return (
+    <Chip tone={RISK_TONE[level]} title={title}>
+      {safetyBadge(level, count)}
+    </Chip>
   );
 }
 

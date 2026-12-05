@@ -1,10 +1,19 @@
 import { useMemo, useState } from 'react';
-import { Chip, StatusSelect, scoreTone } from '../components/ui';
+import { Chip, FRESHNESS_TONE, SafetyBadge, StatusSelect, scoreTone } from '../components/ui';
+import { FRESHNESS_LABEL } from '../engine/safety';
 import { JOB_STATUSES, type JobStatus, type SavedJob } from '../storage/types';
 
 type Sort = 'score-desc' | 'score-asc' | 'date-desc' | 'date-asc';
 
-export default function JobsTable({ jobs, onChange }: { jobs: SavedJob[]; onChange: (jobs: SavedJob[]) => void }) {
+export default function JobsTable({
+  jobs,
+  onChange,
+  showSafety = true,
+}: {
+  jobs: SavedJob[];
+  onChange: (jobs: SavedJob[]) => void;
+  showSafety?: boolean;
+}) {
   const [filter, setFilter] = useState<JobStatus | 'All'>('All');
   const [sort, setSort] = useState<Sort>('date-desc');
   const [query, setQuery] = useState('');
@@ -112,6 +121,20 @@ export default function JobsTable({ jobs, onChange }: { jobs: SavedJob[]; onChan
                         {j.company || '—'}
                         {j.experienceText ? ` · ${j.experienceText}` : ''}
                       </div>
+                      {showSafety && j.safety && (
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          <SafetyBadge
+                            level={j.safety.level}
+                            count={j.safety.flags.length}
+                            title={j.safety.flags.length ? j.safety.flags.join('\n') : 'No red flags found'}
+                          />
+                          {j.safety.freshness !== 'unknown' && (
+                            <Chip tone={FRESHNESS_TONE[j.safety.freshness]} title={j.safety.freshnessText}>
+                              {FRESHNESS_LABEL[j.safety.freshness]}
+                            </Chip>
+                          )}
+                        </div>
+                      )}
                       {(j.warnings ?? []).length > 0 && (
                         <div className="mt-1 flex flex-wrap gap-1">
                           {j.warnings!.map((w) => (

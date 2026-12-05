@@ -98,3 +98,49 @@ export const NAUKRI_PAGE = `
     <a><span>Kafka</span></a><a><span>Docker</span></a><a><span>Spring Boot</span></a>
   </div>
 </section>`;
+
+// ── Job Safety Check fixtures ──────────────────────────────────────────────────
+
+/** Left-hand list with its own "ago" text, which must NOT be read as this job's age. */
+const leftListWithAges = `
+<div class="scaffold-layout__list">
+  <ul>
+    <li><a href="/jobs/view/111/">Java Developer</a><span>1 day ago</span><span>5 applicants</span></li>
+  </ul>
+</div>`;
+
+/** Search page, job open in the right panel, marked "Reposted 2 months ago · Over 100 applicants". */
+export const LINKEDIN_REPOSTED_OLD = `
+<div class="jobs-search__job-details--wrapper">
+${leftListWithAges}
+<div class="jobs-search__job-details--container">
+  <div class="job-details-jobs-unified-top-card__container--two-pane">
+    <div class="job-details-jobs-unified-top-card__company-name"><a href="/company/acme/">Acme Software</a></div>
+    <div class="t-24 job-details-jobs-unified-top-card__job-title"><h1>Backend Engineer</h1></div>
+    <div class="job-details-jobs-unified-top-card__tertiary-description-container">
+      <span>Pune, Maharashtra · Reposted 2 months ago · Over 100 applicants</span>
+    </div>
+  </div>
+  <article class="jobs-description__container">
+    <div class="jobs-box__html-content" id="job-details">
+      <h2>About the job</h2><p>${JD_TEXT.replace(/\n/g, '<br>')}</p>
+    </div>
+  </article>
+</div>
+</div>`;
+
+/** /jobs/view/ page that is closed: "No longer accepting applications". */
+export const LINKEDIN_EXPIRED = `
+<div class="job-view-layout jobs-details">
+  <div class="job-details-jobs-unified-top-card__job-title"><h1>Frontend Developer</h1></div>
+  <div class="job-details-jobs-unified-top-card__company-name"><a href="/company/initech/">Initech</a></div>
+  <div class="job-details-jobs-unified-top-card__primary-description-container">
+    <span>Bengaluru, Karnataka · 3 weeks ago · 150 applicants</span>
+  </div>
+  <div class="jobs-details-top-card__apply-error">
+    <span class="artdeco-inline-feedback__message">No longer accepting applications</span>
+  </div>
+  <article class="jobs-description__container">
+    <div id="job-details"><h2>About the job</h2><span>${JD_TEXT.replace(/\n/g, '<br>')}</span></div>
+  </article>
+</div>`;
